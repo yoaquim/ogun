@@ -10,9 +10,9 @@ from ogun.sandbox import template
 
 
 def _entry(d: str) -> tuple[str, dict]:
-    """The repo's registry entry, by the folder's basename ({} when none)."""
+    """The repo's registry entry, by the folder's basename and owner ({} when none)."""
     repo = os.path.basename(d.rstrip("/"))
-    e = paths.registry_entry(repo)
+    _, e = paths.repo_entry(d)
     return repo, e if isinstance(e, dict) else {}
 
 

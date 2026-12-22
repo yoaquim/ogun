@@ -32,11 +32,31 @@ def read_registry() -> dict | None:
     return config.read_json("registry.json")
 
 
-def registry_entry(name: str):
-    """The registry's entry for a repo name, as written (the caller checks its
-    shape); {} when there is none or nothing readable to look in."""
+def entry_in(repos: dict, name: str, owner: str, placed: bool = True) -> tuple[str, object]:
+    """(its key, the entry) for owner's repo called name. Repo names collide across
+    owners, so an entry is keyed <owner>/<repo>, or <repo> alone for the owner it
+    declares: the owner's own key first, then the bare one. A bare entry declaring
+    another owner is that owner's repo, so a placed checkout of this one has none
+    ({}); a folder that isn't placed gets it anyway, for the gate to say it isn't
+    the repo. An owner-keyed entry with no `owner` gets its key's; one declaring
+    another keeps it, for the gate to refuse. Otherwise as written: the caller
+    checks its shape."""
+    key = f"{owner}/{name}"
+    e = repos.get(key)
+    if e is not None:
+        return key, {"owner": owner, **e} if isinstance(e, dict) else e
+    e = repos.get(name, {})
+    if placed and isinstance(e, dict) and e.get("owner") is not None and e.get("owner") != owner:
+        return name, {}
+    return name, e
+
+
+def repo_entry(d: str) -> tuple[str, object]:
+    """(its key, the entry) for the repo at d, as entry_in finds it for the
+    folder's basename and owner; {} when there is none or nothing readable."""
+    name = os.path.basename(d.rstrip("/")) or d
     repos = (read_registry() or {}).get("repos")
-    return repos.get(name, {}) if isinstance(repos, dict) else {}
+    return entry_in(repos, name, org_from_path(d), placed(d)) if isinstance(repos, dict) else (name, {})
 
 
 def roots() -> list[tuple[str, str | None]]:
@@ -124,7 +144,8 @@ _OWNER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,60}")
 def path_owner(d: str) -> str | None:
     """The owner a registry entry declares for exactly this directory (`path`),
     for a repo outside every project folder. Only an entry with an owner, keyed
-    by the path's basename, whose path lies outside them all."""
+    by the path's basename (<owner>/<basename>: that owner, unless it declares
+    another), whose path lies outside them all."""
     if not os.path.isdir(d):
         return None
     r = real(d)
@@ -132,6 +153,11 @@ def path_owner(d: str) -> str | None:
     folders = [real(f) for f, _ in roots()]
     for key, e in repos.items() if isinstance(repos, dict) else ():
         p, owner = (e.get("path"), e.get("owner")) if isinstance(e, dict) else (None, None)
+        keyed, _, name = key.rpartition("/")
+        if keyed:
+            if owner not in (None, keyed):
+                continue
+            owner, key = keyed, name
         if not isinstance(p, str) or not isinstance(owner, str) or not _OWNER_RE.fullmatch(owner):
             continue
         if p.startswith("~/"):

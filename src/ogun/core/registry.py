@@ -41,7 +41,7 @@ def entries(d: dict) -> list[dict]:
         r = e.get("repos") or {}
         out.append({
             "repo": name,
-            "owner": e.get("owner"),
+            "owner": e.get("owner") or (name.split("/")[0] if "/" in name else None),
             "github": e.get("github"),
             "mcp": e.get("mcp") or [],
             "read": r.get("read") or [],
@@ -160,26 +160,29 @@ def grant_id(target: str, org: str, entry: str, mode: str) -> tuple[str, str]:
 
 def record(entry: str, org: str, rid: str, mode: str) -> bool:
     """Add the grant to this repo's entry, seeding one for a repo the registry
-    hasn't seen; False when it was already there. A grant lives in exactly one
-    of read and write."""
+    hasn't seen (keyed <owner>/<repo> when another owner's repo has the name);
+    False when it was already there. A grant lives in exactly one of read and write."""
     f = paths.registry_file().resolve()   # through a link: the file it points at, never the link replaced
     d = paths.read_registry()
     if d is None:
         raise Refused(f"{f.name} can't be read as a JSON object — fix it first")
     repos = d.setdefault("repos", {})
-    e = repos.get(entry)
+    key, _ = paths.entry_in(repos, entry, org)
+    if key == entry and key in repos and isinstance(repos[key], dict) and repos[key].get("owner") not in (None, org):
+        key = f"{org}/{entry}"   # the bare name is another owner's repo
+    e = repos.get(key)
     if e is None:
-        e = repos[entry] = {"owner": org}
-        log.info(f"new entry '{entry}' in {f.name}, owner {org}")
+        e = repos[key] = {"owner": org}
+        log.info(f"new entry '{key}' in {f.name}, owner {org}")
     own = e.get("owner")
     if own is None:
         # basenames collide across owners; an ownerless entry can't prove it is this repo's
-        raise Refused(f"entry '{entry}' declares no owner — set \"owner\": \"{org}\" on it in {f.name} first")
+        raise Refused(f"entry '{key}' declares no owner — set \"owner\": \"{org}\" on it in {f.name} first")
     if own != org:
-        raise Refused(f"'{entry}' in {f.name} is {own}'s repo, but this checkout is {org}'s — two owners have a repo named {entry}")
+        raise Refused(f"'{key}' in {f.name} is keyed for {org} but declares owner {own} — fix one of them")
     r = e.setdefault("repos", {"read": [], "write": []})
     if rid in (r.get(mode) or []):
-        log.info(f"{entry} already has {rid}: nothing to change")
+        log.info(f"{key} already has {rid}: nothing to change")
         return False
     r.setdefault(mode, []).append(rid)
     other = {"read": "write", "write": "read"}.get(mode)
@@ -187,7 +190,7 @@ def record(entry: str, org: str, rid: str, mode: str) -> bool:
         r[other].remove(rid)
     files.write_json(f, d, ascii=False, newline=True)
     log.file("wrote", f)
-    log.record(f"registry: {entry} gets {rid} ({mode})")
+    log.record(f"registry: {key} gets {rid} ({mode})")
     log.ok({"read": f"{entry} now reads {rid}", "push": f"{entry} may push to {rid}",
             "write": f"{entry} reads {rid} and may push to it"}[mode])
     return True
@@ -244,7 +247,7 @@ def entry_grants(d: str, mode: str, quiet: bool) -> tuple[str, str, str | None, 
         return None
     name = os.path.basename(d.rstrip("/")) or d
     org = paths.org_from_path(d)
-    entry = paths.registry_entry(name)
+    _, entry = paths.repo_entry(d)
     if not isinstance(entry, dict) or not isinstance(entry.get("repos") or {}, dict):
         if mode != "push":
             _skip(f"entry '{name}' is not an object with a `repos` object — its grants are skipped", quiet)
@@ -333,7 +336,7 @@ def egress(d: str, quiet: bool = False) -> list[dict]:
     if not d:
         return []
     name = os.path.basename(d.rstrip("/")) or d
-    entry = paths.registry_entry(name)
+    _, entry = paths.repo_entry(d)
     grants = entry.get("egress") if isinstance(entry, dict) else None
     if not grants:
         return []

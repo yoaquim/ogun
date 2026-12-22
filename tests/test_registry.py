@@ -19,6 +19,12 @@ def test_a_grant_is_written_to_the_registry_it_was_read_from(registry):
     assert f.read_text().endswith("}\n") and "café" in f.read_text()
 
 
+def test_og_project_ls_names_an_owner_keyed_entrys_owner_from_its_key():
+    d = {"repos": {"acme/shop": {"repos": {"read": ["acme/api"]}}, "shop": {"owner": "globex"}}}
+    assert [(e["repo"], e["owner"], e["read"]) for e in reg.entries(d)] == \
+        [("acme/shop", "acme", ["acme/api"]), ("shop", "globex", [])]
+
+
 def test_a_registry_that_doesnt_parse_is_refused_and_left_alone(home):
     f = home / ".config/ogun/registry.json"
     f.write_text("{not json")
@@ -54,9 +60,18 @@ def test_a_two_part_grant_with_a_dotdot_segment_is_refused_as_not_owner_slash_re
             f"(a folder under {world / 'Projects'})") in capsys.readouterr().err.replace("~", str(world))
 
 
-def test_another_owners_same_named_repo_gets_none_of_the_entrys_grants(world):
+def test_another_owners_same_named_repo_gets_none_of_the_entrys_grants(world, capsys):
     (world / "Projects/personal/shop-a").mkdir()
     assert reg.related(_p(world, "personal/shop-a")) == []
+    assert capsys.readouterr().err == ""   # umbrella's shop-a isn't this repo: nothing to say about it
+
+
+def test_an_entry_keyed_by_owner_gives_that_owners_same_named_repo_its_own_grants(world, registry):
+    (world / "Projects/personal/shop-a").mkdir()
+    registry({"shop-a": {"owner": "umbrella", "repos": {"read": ["umbrella/shop-b"], "write": []}},
+              "personal/shop-a": {"repos": {"read": ["personal/plain"], "write": []}}})
+    assert reg.related(_p(world, "personal/shop-a")) == [_p(world, "personal/plain")]
+    assert reg.related(_p(world, "umbrella/shop-a")) == [_p(world, "umbrella/shop-b")]
 
 
 def test_the_placed_repo_gets_its_entrys_mounts_and_a_lookalike_doesnt(world):
@@ -91,7 +106,9 @@ def test_a_placed_entry_with_its_owner_gives_its_grants(world):
     ("tmp/.hidden-repo", "this directory is not the repo it describes"),
     ("Projects/personal/shop-a", "is umbrella's repo, but this sandbox's owner is personal"),
 ])
-def test_an_unplaced_or_foreign_entry_gives_none_said_except_for_the_push_list(world, capsys, where, said):
+def test_an_unplaced_or_foreign_entry_gives_none_said_except_for_the_push_list(world, registry, capsys, where, said):
+    if where.startswith("Projects/personal"):   # foreign: an owner-keyed entry that names another owner
+        registry({"personal/shop-a": {"owner": "umbrella", "repos": {"read": ["personal/plain"], "write": []}}})
     (world / where).mkdir(parents=True, exist_ok=True)
     assert reg.entry_grants(str(world / where), "", False) is None and said in capsys.readouterr().err
     assert reg.entry_grants(str(world / where), "push", False) is None and capsys.readouterr().err == ""
@@ -293,13 +310,29 @@ def test_an_unknown_repo_seeds_its_own_entry_with_the_paths_owner(in_plain, og, 
     assert e["repos"]["read"] == ["personal/planner"]
 
 
-def test_another_owners_same_named_repo_cant_edit_the_entry(in_plain, og, monkeypatch):
+def test_another_owners_same_named_repo_gets_its_own_entry_keyed_by_owner(in_plain, og, monkeypatch):
     _git(in_plain / "Projects/personal/shop-a")
     monkeypatch.chdir(in_plain / "Projects/personal/shop-a")
-    code, _, err = og("project", "add", "planner")
-    assert code != 0
-    assert "two owners have a repo named shop-a" in err
-    assert "personal/planner" not in json.dumps(_grants(in_plain, "shop-a"))
+    code, out, err = og("project", "add", "planner")
+    assert code == 0, err
+    assert "new entry 'personal/shop-a'" in out + err
+    assert "personal/planner" not in json.dumps(_grants(in_plain, "shop-a"))   # umbrella's entry is untouched
+    e = json.loads((in_plain / ".config/ogun/registry.json").read_text())["repos"]["personal/shop-a"]
+    assert e == {"owner": "personal", "repos": {"read": ["personal/planner"], "write": []}}
+
+
+def test_a_grant_goes_to_the_owner_keyed_entry_once_there_is_one(registry):
+    f = registry({"web": {"owner": "other"}, "umbrella/web": {"owner": "umbrella"}})
+    assert reg.record("web", "umbrella", "umbrella/api", "read") is True
+    d = json.loads(f.read_text())["repos"]
+    assert d["umbrella/web"]["repos"]["read"] == ["umbrella/api"] and d["web"] == {"owner": "other"}
+
+
+def test_an_owner_keyed_entry_whose_owner_disagrees_is_refused_not_rewritten(registry):
+    f = registry({"umbrella/web": {"owner": "other"}})
+    with pytest.raises(reg.Refused, match="umbrella/web"):
+        reg.record("web", "umbrella", "umbrella/api", "read")
+    assert json.loads(f.read_text())["repos"] == {"umbrella/web": {"owner": "other"}}
 
 
 def test_a_path_that_names_no_owner_gets_no_grants(in_plain, og, monkeypatch):

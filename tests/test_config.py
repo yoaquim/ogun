@@ -31,7 +31,7 @@ def test_a_named_file_is_in_the_folder_config_toml_is_in(home, monkeypatch, tmp_
 
 
 def test_an_empty_config_folder_is_no_registry_no_plugins_no_templates_and_ogs_own_baseline(cfg):
-    assert paths.read_registry() is None and paths.registry_entry("x") == {}
+    assert paths.read_registry() is None and paths.repo_entry("/x") == ("x", {})
     assert choose.marketplaces("/x") == [] and template.recipes() == []
     assert baseline.baseline_lists() == baseline.own() and baseline.own()["domains"]
     assert appa.lock("version") == ""
@@ -48,7 +48,7 @@ def test_each_file_is_read_through_a_link(cfg, tmp_path):
     (real / "appa.lock").write_text("version v1.2.3\n")
     for name in ("registry.json", "templates", "appa.lock"):
         (cfg / name).symlink_to(real / name)
-    assert paths.registry_entry("x") == {"owner": "me"} and template.recipes() == ["work"]
+    assert paths.repo_entry("/x") == ("x", {"owner": "me"}) and template.recipes() == ["work"]
     assert appa.lock("version") == "v1.2.3"
 
 

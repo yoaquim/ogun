@@ -109,7 +109,7 @@ def private(d: str) -> list[str]:
     repos are refused: OpenAPPA asks GitHub whether one is private, and a listed
     public one would take private reads without a question."""
     repo = os.path.basename(d.rstrip("/"))
-    entry = paths.registry_entry(repo)
+    _, entry = paths.repo_entry(d)
     a = entry.get("appa") if isinstance(entry, dict) else None
     if a is None:
         return []

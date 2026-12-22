@@ -162,7 +162,7 @@ def test_under_the_owner_gate_another_owners_entry_or_a_folder_that_isnt_the_rep
     for d in ("Projects/personal/stray", "elsewhere/archive"):
         (recipes / d).mkdir(parents=True)
     assert appa.private(str(recipes / "Projects/personal/stray")) == []
-    assert "for owner 'umbrella'" in capfd.readouterr().err
+    assert "stray" not in capfd.readouterr().err   # umbrella's stray isn't personal's: nothing to say
     assert appa.private(str(recipes / "elsewhere/archive")) == []
     assert "not the repo it describes" in capfd.readouterr().err
     assert appa.private(str(recipes / "Projects/personal/plain")) == []
