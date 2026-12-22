@@ -123,6 +123,16 @@ def test_ports_sbx_couldnt_list_are_said_and_nothing_is_published(og, ports):
     assert code == 1 and "og ports: sbx couldn't list cub's ports" in out + err and changed(s) == []
 
 
+def test_a_listing_sbx_refuses_says_what_sbx_said_and_to_update_sbx_if_it_has_no_sbx_port(og, ports):
+    s = ports()
+    s.clear()
+    s.answer(["ls"], stdout="SANDBOX  AGENT   STATUS\ncub      claude  running\n")
+    s.answer(["port", "ls", "cub", "--json"], stderr='error: unknown command "port" for "sbx"\n', code=1)
+    code, out, err = og("ports", "cub")
+    assert code == 1 and re.search(r"couldn't list cub's ports.*unknown command \"port\" for \"sbx\"", out + err, re.S)
+    assert "sbx port" in out + err and "brew upgrade --cask sbx" in out + err
+
+
 def test_sbx_refusing_a_publish_is_said_under_ogs_error(og, ports):
     ports(pub_fail=True)
     code, out, err = og("ports", "cub", "3000")

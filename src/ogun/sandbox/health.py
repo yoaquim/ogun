@@ -5,6 +5,7 @@ tests/test_health.py); og ports also publishes and unpublishes, through `sbx por
 
 import json
 import re
+import subprocess
 
 from ogun.core import boxes, log, sbx
 from ogun.core.log import shown
@@ -30,13 +31,17 @@ def ports_usage(problem: str = "", err: bool = True) -> None:
     boxes.usage("ports", PORTS_USAGE, problem=problem, err=err, **PORTS_HELP)
 
 
-def _published(name: str) -> list[dict] | None:
+def _listed(name: str) -> tuple[list[dict] | None, subprocess.CompletedProcess]:
     p = sbx.run("port", "ls", name, "--json", wait=f"reading {name}'s ports")
     try:
         d = json.loads(p.stdout) if p.returncode == 0 else None
     except ValueError:
-        return None
-    return [x for x in d if isinstance(x, dict)] if isinstance(d, list) else None
+        return None, p
+    return ([x for x in d if isinstance(x, dict)] if isinstance(d, list) else None), p
+
+
+def _published(name: str) -> list[dict] | None:
+    return _listed(name)[0]
 
 
 def _addr(x: dict) -> str:
@@ -63,9 +68,13 @@ def ports(args: list[str]) -> int:
         return 1
     if sandboxes.find("ports", name) is None:
         return 1
-    before = _published(name)
+    before, p = _listed(name)
     if before is None:
-        log.err(f"og ports: sbx couldn't list {name}'s ports")
+        log.err(f"og ports: sbx couldn't list {name}'s ports" + (":" if p.returncode else ""))
+        if p.returncode:   # an older sbx may lack `sbx port` (0.54.0 has it): what it said, and the way on
+            sbx.said(p)
+            log.note("og ports runs `sbx port`; if sbx says it has no such command, update sbx: "
+                     + log.cmd("brew upgrade --cask sbx"), err=True)
         return 1
     if not specs:
         listing(name, before)
