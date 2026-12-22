@@ -1,9 +1,11 @@
 """`og ports` and `og doctor`: a sandbox's published ports, and how this Mac's
 sbx and og stand. Both read sbx's --json (its shapes held in
-tests/test_health.py); og ports also publishes and unpublishes."""
+tests/test_health.py); og ports also publishes and unpublishes, through `sbx port`
+(sbx 0.54.0 deprecated `sbx ports`)."""
 
 import json
 import re
+import subprocess
 
 from ogun.core import boxes, log, sbx
 from ogun.core.log import shown
@@ -29,13 +31,17 @@ def ports_usage(problem: str = "", err: bool = True) -> None:
     boxes.usage("ports", PORTS_USAGE, problem=problem, err=err, **PORTS_HELP)
 
 
-def _published(name: str) -> list[dict] | None:
-    p = sbx.run("ports", name, "--json", wait=f"reading {name}'s ports")
+def _listed(name: str) -> tuple[list[dict] | None, subprocess.CompletedProcess]:
+    p = sbx.run("port", "ls", name, "--json", wait=f"reading {name}'s ports")
     try:
         d = json.loads(p.stdout) if p.returncode == 0 else None
     except ValueError:
-        return None
-    return [x for x in d if isinstance(x, dict)] if isinstance(d, list) else None
+        return None, p
+    return ([x for x in d if isinstance(x, dict)] if isinstance(d, list) else None), p
+
+
+def _published(name: str) -> list[dict] | None:
+    return _listed(name)[0]
 
 
 def _addr(x: dict) -> str:
@@ -62,9 +68,13 @@ def ports(args: list[str]) -> int:
         return 1
     if sandboxes.find("ports", name) is None:
         return 1
-    before = _published(name)
+    before, p = _listed(name)
     if before is None:
-        log.err(f"og ports: sbx couldn't list {name}'s ports")
+        log.err(f"og ports: sbx couldn't list {name}'s ports" + (":" if p.returncode else ""))
+        if p.returncode:   # an older sbx may lack `sbx port` (0.54.0 has it): what it said, and the way on
+            sbx.said(p)
+            log.note("og ports runs `sbx port`; if sbx says it has no such command, update sbx: "
+                     + log.cmd("brew upgrade --cask sbx"), err=True)
         return 1
     if not specs:
         listing(name, before)
@@ -105,7 +115,7 @@ def unpublish(name: str, specs: list[str], before: list[dict]) -> int:
             continue
         for x in mine:
             spec = f"{_addr(x)}:{x.get('sandbox_port')}/{x.get('protocol')}"   # [::1]:… for IPv6, as sbx reads it
-            p = sbx.run("ports", name, "--unpublish", spec, wait=f"unpublishing {name}'s {sp}")
+            p = sbx.run("port", "unpublish", name, spec, wait=f"unpublishing {name}'s {sp}")
             if p.returncode != 0:
                 log.err(f"og ports: sbx couldn't unpublish {name}'s {sp}:")
                 sbx.said(p)
@@ -122,7 +132,7 @@ def unpublish(name: str, specs: list[str], before: list[dict]) -> int:
 
 def publish(name: str, specs: list[str], before: list[dict]) -> int:
     """The specs published, then where each new mapping landed on this Mac."""
-    p = sbx.run("ports", name, *[a for sp in specs for a in ("--publish", sp)], wait=f"publishing {name}'s {', '.join(specs)}")
+    p = sbx.run("port", "publish", name, *specs, wait=f"publishing {name}'s {', '.join(specs)}")
     if p.returncode != 0:
         log.err(f"og ports: sbx couldn't publish {name}'s {', '.join(specs)}:")
         sbx.said(p)
