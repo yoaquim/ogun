@@ -29,7 +29,7 @@ stateDiagram-v2
 - **Outside `~/Projects`.** A registry entry can place a repo by exact `path`, for example
   `"~/work/site"` with an `owner`. That path then counts as the owner's folder, for the
   token and the repo's other grants. Only the exact path counts, the entry's key must be the
-  path's basename, and a `path` inside `~/Projects` is ignored. Anywhere else, `ogun` shows a menu of the vault's tokens
+  path's basename (or `<owner>/<basename>`), and a `path` inside `~/Projects` is ignored. Anywhere else, `ogun` shows a menu of the vault's tokens
   (terminals only). Without a terminal it uses the personal token, so scripts should pass
   `--org` or `--item`.
 
@@ -123,13 +123,30 @@ ogun project ls                       # every entry and its grants
   with care, since it decides what sandboxes get. They take effect at the **next create**; a GitHub address (`repos.push`) at the next
   attach ([Network](network.md#pushes-to-github)).
 - Refused, with a reason: cross-owner grants, non-checkouts, symlinks escaping the owner
-  tree, granting a repo to itself, and a name that collides with another owner's entry. A repo
-  the registry hasn't seen gets an entry seeded.
+  tree, and granting a repo to itself. A repo the registry hasn't seen gets an entry seeded.
 
 The same registry also holds each repo's MCP servers, GitHub org override, template and
 plugin marketplaces. Per-repo capabilities only apply when the entry declares an `owner` and
 the path is the repo it describes. That way a same-named repo under another owner never
 inherits them.
+
+### Two owners, one repo name
+
+An entry is keyed `<owner>/<repo>`, or `<repo>` alone for the `owner` it declares. So
+`~/Projects/acme/shop` and `~/Projects/globex/shop` each get their own:
+
+```json
+{"repos": {
+  "shop":      {"owner": "globex", "mcp": ["notes"]},
+  "acme/shop": {"repos": {"read": ["acme/api"], "write": []}}
+}}
+```
+
+A checkout looks up its owner's key first, then the bare name. A bare entry that declares
+another owner is that owner's repo: this one has no entry, and nothing is said about it.
+An owner-keyed entry takes its owner from its key; one whose `owner` names someone else is
+refused, with a warning. `og project add` in a repo whose bare name is another owner's
+seeds `<owner>/<repo>`.
 
 ## Removing
 
