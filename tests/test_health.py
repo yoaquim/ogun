@@ -1,5 +1,5 @@
 """health: og ports and og doctor, against sbx's --json in the shape sbx 0.49.1
-gives. A sandbox's ports listed, published on loopback only,
+gives (sbx port ls, from 0.54.0, gives the same). A sandbox's ports listed, published on loopback only,
 unpublished by its sandbox port; sbx diagnose's checks and og's own (ssh-agent
 forwarding, the baseline, sbx's default rules), only read."""
 
@@ -24,16 +24,24 @@ def ports(fakes, home):
         s = fakes.sbx
         s.clear()
         s.answer(["ls"], stdout="SANDBOX  AGENT   STATUS\ncub      claude  running\n", code=1 if ls_fail else 0)
-        s.answer(["ports", "cub", "--json"], stdout=json.dumps(published))
-        s.answer(["ports", "cub", "--publish"], stderr="error: port in use\n" if pub_fail else "", code=1 if pub_fail else 0)
+        s.answer(["port", "ls", "cub", "--json"], stdout=json.dumps(published))
+        s.answer(["port", "publish", "cub"], stderr="error: port in use\n" if pub_fail else "", code=1 if pub_fail else 0)
         if unpub_fail_port:
-            s.answer(["ports", "cub", "--unpublish"], stderr="error: busy\n", code=1, has=str(unpub_fail_port))
+            s.answer(["port", "unpublish", "cub"], stderr="error: busy\n", code=1, has=str(unpub_fail_port))
         return s
     return set_
 
 
 def changed(s) -> list[list[str]]:
-    return [c for c in s.calls if c[:1] == ["ports"] and c[2] in ("--publish", "--unpublish")]
+    return [c for c in s.calls if c[:1] == ["port"] and c[1] in ("publish", "unpublish")]
+
+
+@pytest.mark.parametrize("args", [["cub"], ["cub", "3000"], ["cub", "--rm", "9418"]],
+                         ids=["list", "publish", "unpublish"])
+def test_og_ports_never_runs_sbx_ports_which_sbx_deprecated_for_sbx_port(og, ports, args):
+    s = ports()
+    og("ports", *args)
+    assert s.calls and not [c for c in s.calls if c[:1] == ["ports"]]
 
 
 def test_og_ports_lists_whats_published_this_macs_address_the_sandboxs_port_the_protocol(og, ports):
@@ -46,31 +54,31 @@ def test_og_ports_name_port_publishes_it_and_says_where_on_this_mac_it_landed(og
     s = ports()
     s.clear()   # read before the publish: what was there; after it, the new one too
     s.answer(["ls"], stdout="SANDBOX  AGENT   STATUS\ncub      claude  running\n")
-    s.answer(["ports", "cub", "--json"], stdout=json.dumps(ONE), once=True)
-    s.answer(["ports", "cub", "--json"], stdout=json.dumps([*ONE, TWO[0]]))
+    s.answer(["port", "ls", "cub", "--json"], stdout=json.dumps(ONE), once=True)
+    s.answer(["port", "ls", "cub", "--json"], stdout=json.dumps([*ONE, TWO[0]]))
     code, out, err = og("ports", "cub", "3000")
-    assert code == 0 and ["ports", "cub", "--publish", "3000"] in s.calls
+    assert code == 0 and ["port", "publish", "cub", "3000"] in s.calls
     assert re.search(r"✓ cub:3000 is at 127.0.0.1:49170.*only this Mac reaches it", out + err, re.S)
 
 
 def test_rm_unpublishes_each_mapping_of_that_sandbox_port_as_sbx_names_it(og, ports):
     s = ports(published=[TWO[0]])
     code, out, err = og("ports", "cub", "--rm", "3000")
-    assert code == 0 and changed(s) == [["ports", "cub", "--unpublish", "127.0.0.1:49170:3000/tcp4"]]
+    assert code == 0 and changed(s) == [["port", "unpublish", "cub", "127.0.0.1:49170:3000/tcp4"]]
     assert "✓ unpublished cub:3000/tcp4 (was 127.0.0.1:49170)" in out + err
 
 
 def test_a_protocol_named_removes_only_its_mappings(og, ports):
     s = ports(published=TWO)
     code, out, err = og("ports", "cub", "--rm", "3000/udp")
-    assert code == 0 and changed(s) == [["ports", "cub", "--unpublish", "127.0.0.1:52012:3000/udp4"]]
+    assert code == 0 and changed(s) == [["port", "unpublish", "cub", "127.0.0.1:52012:3000/udp4"]]
     assert "unpublished cub:3000/udp4 (was 127.0.0.1:52012)" in out + err
 
 
 def test_an_ipv6_mapping_is_unpublished_with_its_address_bracketed(og, ports):
     s = ports(published=[{"host_ip": "::1", "host_port": 52013, "sandbox_port": 3000, "protocol": "tcp6"}])
     og("ports", "cub", "--rm", "3000")
-    assert changed(s) == [["ports", "cub", "--unpublish", "[::1]:52013:3000/tcp6"]]
+    assert changed(s) == [["port", "unpublish", "cub", "[::1]:52013:3000/tcp6"]]
 
 
 def test_sbx_refusing_the_second_of_two_the_first_is_said_as_gone_and_on_the_record(og, ports):
@@ -110,7 +118,7 @@ def test_ports_sbx_couldnt_list_are_said_and_nothing_is_published(og, ports):
     s = ports()
     s.clear()
     s.answer(["ls"], stdout="SANDBOX  AGENT   STATUS\ncub      claude  running\n")
-    s.answer(["ports", "cub", "--json"], code=1)
+    s.answer(["port", "ls", "cub", "--json"], code=1)
     code, out, err = og("ports", "cub", "3000")
     assert code == 1 and "og ports: sbx couldn't list cub's ports" in out + err and changed(s) == []
 
@@ -146,7 +154,7 @@ def test_the_listing_is_each_mapping_where_on_this_mac_its_port_its_protocol(hom
 def test_unpublishing_takes_each_mapping_of_the_port_one_not_there_is_said(ports, capfd):
     s = ports(published=TWO)
     assert health.unpublish("cub", ["3000/udp", "9999"], TWO) == 0
-    assert changed(s) == [["ports", "cub", "--unpublish", "127.0.0.1:52012:3000/udp4"]]
+    assert changed(s) == [["port", "unpublish", "cub", "127.0.0.1:52012:3000/udp4"]]
     assert "port 9999 isn't published" in "".join(capfd.readouterr())
 
 
@@ -158,7 +166,7 @@ def test_unpublishing_stops_at_the_one_sbx_refuses_saying_whats_gone(ports, capf
 
 def test_publishing_says_where_each_new_mapping_landed_or_sbxs_refusal(ports, capfd):
     s = ports(published=[*ONE, TWO[0]])
-    assert health.publish("cub", ["3000"], ONE) == 0 and ["ports", "cub", "--publish", "3000"] in s.calls
+    assert health.publish("cub", ["3000"], ONE) == 0 and ["port", "publish", "cub", "3000"] in s.calls
     assert "cub:3000 is at 127.0.0.1:49170" in "".join(capfd.readouterr())
     ports(pub_fail=True)
     assert health.publish("cub", ["3000"], ONE) == 1 and "couldn't publish cub's 3000" in "".join(capfd.readouterr())

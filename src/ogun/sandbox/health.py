@@ -1,6 +1,7 @@
 """`og ports` and `og doctor`: a sandbox's published ports, and how this Mac's
 sbx and og stand. Both read sbx's --json (its shapes held in
-tests/test_health.py); og ports also publishes and unpublishes."""
+tests/test_health.py); og ports also publishes and unpublishes, through `sbx port`
+(sbx 0.54.0 deprecated `sbx ports`)."""
 
 import json
 import re
@@ -30,7 +31,7 @@ def ports_usage(problem: str = "", err: bool = True) -> None:
 
 
 def _published(name: str) -> list[dict] | None:
-    p = sbx.run("ports", name, "--json", wait=f"reading {name}'s ports")
+    p = sbx.run("port", "ls", name, "--json", wait=f"reading {name}'s ports")
     try:
         d = json.loads(p.stdout) if p.returncode == 0 else None
     except ValueError:
@@ -105,7 +106,7 @@ def unpublish(name: str, specs: list[str], before: list[dict]) -> int:
             continue
         for x in mine:
             spec = f"{_addr(x)}:{x.get('sandbox_port')}/{x.get('protocol')}"   # [::1]:… for IPv6, as sbx reads it
-            p = sbx.run("ports", name, "--unpublish", spec, wait=f"unpublishing {name}'s {sp}")
+            p = sbx.run("port", "unpublish", name, spec, wait=f"unpublishing {name}'s {sp}")
             if p.returncode != 0:
                 log.err(f"og ports: sbx couldn't unpublish {name}'s {sp}:")
                 sbx.said(p)
@@ -122,7 +123,7 @@ def unpublish(name: str, specs: list[str], before: list[dict]) -> int:
 
 def publish(name: str, specs: list[str], before: list[dict]) -> int:
     """The specs published, then where each new mapping landed on this Mac."""
-    p = sbx.run("ports", name, *[a for sp in specs for a in ("--publish", sp)], wait=f"publishing {name}'s {', '.join(specs)}")
+    p = sbx.run("port", "publish", name, *specs, wait=f"publishing {name}'s {', '.join(specs)}")
     if p.returncode != 0:
         log.err(f"og ports: sbx couldn't publish {name}'s {', '.join(specs)}:")
         sbx.said(p)
