@@ -217,7 +217,7 @@ def test_a_repo_without_an_entry_gets_only_the_top_level_grants(world):
 def test_a_same_named_repo_of_another_owner_gets_nothing(world, capfd):
     got = approval.grants(world.dir("initech/orders"))
     assert not any("ORDERS_API_KEY" in g for g in got)
-    assert "for owner 'personal', but this sandbox's owner is 'initech'" in capfd.readouterr().err
+    assert "'orders'" not in capfd.readouterr().err   # personal's orders isn't initech's: nothing to say
 
 
 def test_an_entry_with_no_declared_owner_grants_nothing(world, capfd):

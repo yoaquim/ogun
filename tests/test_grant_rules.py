@@ -140,11 +140,25 @@ def test_a_repos_grant_needs_a_declared_owner(reg):
     assert got == [ALL_TYPE] and said == ["repo 'orders' grants secrets but declares no `owner` — skipped"]
 
 
+def test_another_owners_same_named_repo_gets_none_of_its_grants_and_nothing_is_said(reg):
+    # personal's orders isn't initech's orders: initech's has no entry
+    assert resolved(reg(), owner="initech") == ([ALL_TYPE], [])
+
+
 def test_a_repos_grant_needs_its_owner_to_be_the_sandboxs(reg):
-    got, said = resolved(reg(), owner="initech")
+    got, said = resolved(reg(repos={"initech/orders": {"owner": "personal", "secrets": [ORDERS_G]}}), owner="initech")
     assert got == [ALL_TYPE]
     assert said == ["repo 'orders' grants secrets for owner 'personal', but this sandbox's owner is 'initech' — "
                     "skipped (basename collision across owners)"]
+
+
+def test_an_entry_keyed_by_owner_grants_that_owners_repo_alone(reg):
+    path = reg(repos={"orders": {"owner": "personal", "secrets": [ORDERS_G]},
+                      "initech/orders": {"secrets": [{**ORDERS_G, "env": "INITECH_KEY"}]}})
+    got, said = resolved(path, owner="initech")
+    assert said == [] and [g for g in got if g.startswith("initech/orders\t")] == \
+        [ORDERS.replace("personal/orders", "initech/orders").replace("ORDERS_API_KEY", "INITECH_KEY")]
+    assert resolved(path)[0] == [ALL_TYPE, ORDERS]
 
 
 def test_a_refused_grant_is_named_by_where_it_is_and_the_rest_still_apply(reg):

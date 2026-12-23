@@ -16,6 +16,8 @@ import json
 import re
 import sys
 
+from ogun.core import paths
+
 ENV_RE = re.compile(r"[A-Z_][A-Z0-9_]{0,63}")
 NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,128}")
 LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
@@ -89,7 +91,8 @@ def resolve(path, repo, owner, placed, machine, warn=stderr, where=None):
         c = check(g, f"top-level grant #{i + 1}", warn)
         if c:
             picked.append((f"*@{machine}", c))
-    entry = d.get("repos", {}).get(repo) if isinstance(d.get("repos"), dict) else None
+    # <owner>/<repo>, or <repo> for the owner it declares: another owner's same-named repo isn't this one
+    entry = paths.entry_in(d["repos"], repo, owner, placed)[1] if isinstance(d.get("repos"), dict) else None
     rs = entry.get("secrets") if isinstance(entry, dict) else None
     if rs:
         ent = entry.get("owner")

@@ -93,7 +93,7 @@ def org_resolve(d: str) -> str:
     keys on the basename, and every subfolder of every checkout has one: only
     the placed repo gets it."""
     org = paths.org_from_path(d)
-    entry = paths.registry_entry(os.path.basename(d.rstrip("/")))
+    _, entry = paths.repo_entry(d)
     gh = entry.get("github") if isinstance(entry, dict) else None
     if gh and isinstance(gh, str) and _GH_RE.fullmatch(gh) and not paths.refusal(d, entry):
         return gh

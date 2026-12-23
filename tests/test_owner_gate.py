@@ -67,15 +67,15 @@ def repos(home, registry):
         (home / d).mkdir(parents=True)
     (home / ".config/ogun/marketplaces.json").write_text('{"marketplaces": {}}')
 
-    def entry(**e):
-        registry({"web": e})
+    def entry(key="web", **e):
+        registry({key: e})
 
     return {"placed": str(home / "Projects/umbrella/web"), "unplaced": str(home / "elsewhere/web"), "entry": entry}
 
 
-def _run(capsys, repos, what, folder, **owner):
+def _run(capsys, repos, what, folder, key="web", **owner):
     ask, fn = ASKS[what]
-    repos["entry"](**ask, **owner)
+    repos["entry"](key, **ask, **owner)
     out = fn(repos[folder])
     return out, capsys.readouterr().err
 
@@ -111,8 +111,15 @@ def test_an_entry_without_an_owner_is_refused(capsys, repos, what):
 
 
 @pytest.mark.parametrize("what", ASKS)
-def test_another_owners_entry_is_refused(capsys, repos, what):
+def test_another_owners_same_named_repo_is_not_this_one_and_nothing_is_said(capsys, repos, what):
     out, err = _run(capsys, repos, what, "placed", owner="other")
+    assert not out
+    assert "web" not in err and "other" not in err
+
+
+@pytest.mark.parametrize("what", ASKS)
+def test_an_owner_keyed_entry_whose_owner_disagrees_is_refused(capsys, repos, what):
+    out, err = _run(capsys, repos, what, "placed", key="umbrella/web", owner="other")
     assert FOREIGN[what] in err
     assert not out
 
@@ -121,6 +128,22 @@ def test_another_owners_entry_is_refused(capsys, repos, what):
 def test_the_placed_repo_with_its_owner_gets_it(capsys, repos, what):
     out, err = _run(capsys, repos, what, "placed", owner="umbrella")
     assert out
+    assert "skipped" not in err and "none allowed" not in err
+
+
+@pytest.mark.parametrize("what", ["template", "mcp", "related", "egress"])
+def test_an_entry_keyed_by_owner_and_repo_is_the_placed_repos(capsys, repos, what):
+    out, err = _run(capsys, repos, what, "placed", key="umbrella/web")
+    assert out
+    assert "skipped" not in err and "none allowed" not in err
+
+
+@pytest.mark.parametrize("what", ["template", "mcp", "related", "egress"])
+def test_and_another_owners_bare_entry_of_that_name_doesnt_stand_in_its_way(capsys, home, registry, repos, what):
+    ask, fn = ASKS[what]
+    registry({"web": {"owner": "other", **ask}, "umbrella/web": dict(ask)})
+    assert fn(repos["placed"])
+    err = capsys.readouterr().err
     assert "skipped" not in err and "none allowed" not in err
 
 

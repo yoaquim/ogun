@@ -262,13 +262,98 @@ def test_a_missing_registry_reads_as_none(home):
 
 
 def test_an_entry_is_looked_up_by_name(home, registry):
-    registry({"web": {"owner": "umbrella"}, "odd": ["not", "an", "object"]})
-    assert paths.registry_entry("web") == {"owner": "umbrella"}
-    assert paths.registry_entry("odd") == ["not", "an", "object"]   # as written: the caller says what's wrong with it
-    assert paths.registry_entry("none") == {}
+    (home / "Projects/umbrella/web").mkdir(parents=True)
+    (home / "Projects/umbrella/oddball").mkdir(parents=True)
+    (home / "Projects/umbrella/nope").mkdir(parents=True)
+    registry({"web": {"owner": "umbrella"}, "oddball": ["not", "an", "object"]})
+    assert paths.repo_entry(str(home / "Projects/umbrella/web")) == ("web", {"owner": "umbrella"})
+    # as written: the caller says what's wrong with it
+    assert paths.repo_entry(str(home / "Projects/umbrella/oddball")) == ("oddball", ["not", "an", "object"])
+    assert paths.repo_entry(str(home / "Projects/umbrella/nope")) == ("nope", {})
 
 
 @pytest.mark.parametrize("text", ['{"repos": ["web"]}', '{"mcp": []}'])
 def test_no_readable_entries_means_an_empty_entry(home, text):
+    (home / "Projects/umbrella/web").mkdir(parents=True)
     (home / ".config/ogun/registry.json").write_text(text)
-    assert paths.registry_entry("web") == {}
+    assert paths.repo_entry(str(home / "Projects/umbrella/web")) == ("web", {})
+
+
+# ── two owners, one repo name: an entry is <owner>/<repo>, or <repo> for the owner it declares ──
+
+def test_an_owner_keyed_entry_is_that_owners_repo():
+    repos = {"acme/shop": {"repos": {"read": ["acme/api"]}}}
+    assert paths.entry_in(repos, "shop", "acme") == \
+        ("acme/shop", {"owner": "acme", "repos": {"read": ["acme/api"]}})
+
+
+def test_it_comes_before_a_bare_entry_of_the_same_name():
+    repos = {"shop": {"owner": "acme", "mcp": ["old"]}, "acme/shop": {"owner": "acme", "mcp": ["new"]}}
+    assert paths.entry_in(repos, "shop", "acme") == ("acme/shop", {"owner": "acme", "mcp": ["new"]})
+
+
+def test_a_bare_entry_is_the_repo_of_the_owner_it_declares():
+    repos = {"shop": {"owner": "globex", "mcp": ["notes"]}}
+    assert paths.entry_in(repos, "shop", "globex") == ("shop", {"owner": "globex", "mcp": ["notes"]})
+
+
+def test_and_not_another_owners_same_named_repo():
+    repos = {"shop": {"owner": "globex", "mcp": ["notes"]}, "globex/shop": {"owner": "globex"}}
+    assert paths.entry_in(repos, "shop", "acme") == ("shop", {})
+
+
+def test_a_bare_entry_without_an_owner_is_returned_for_the_gate_to_refuse():
+    assert paths.entry_in({"web": {"mcp": ["x"]}}, "web", "umbrella") == ("web", {"mcp": ["x"]})
+
+
+def test_an_owner_keyed_entry_that_declares_another_owner_is_returned_for_the_gate_to_refuse():
+    # its key and its `owner` disagree: a typo og says, never a guess at which one meant it
+    repos = {"acme/shop": {"owner": "globex"}}
+    assert paths.entry_in(repos, "shop", "acme") == ("acme/shop", {"owner": "globex"})
+
+
+def test_the_registry_is_left_as_written():
+    repos = {"acme/shop": {"mcp": ["x"]}}
+    paths.entry_in(repos, "shop", "acme")
+    assert repos == {"acme/shop": {"mcp": ["x"]}}
+
+
+def test_a_checkout_gets_the_entry_for_its_folders_owner(home, registry):
+    for d in ("Projects/acme/shop", "Projects/globex/shop"):
+        (home / d).mkdir(parents=True)
+    registry({"shop": {"owner": "globex", "mcp": ["notes"]},
+              "acme/shop": {"mcp": ["tracker"]}})
+    assert paths.repo_entry(str(home / "Projects/acme/shop")) == \
+        ("acme/shop", {"owner": "acme", "mcp": ["tracker"]})
+    assert paths.repo_entry(str(home / "Projects/globex/shop")) == \
+        ("shop", {"owner": "globex", "mcp": ["notes"]})
+
+
+def test_an_owner_keyed_entry_can_place_a_repo_by_its_path(home, registry):
+    (home / "elsewhere/shop").mkdir(parents=True)
+    registry({"acme/shop": {"path": str(home / "elsewhere/shop")}})
+    assert paths.path_owner(str(home / "elsewhere/shop")) == "acme"
+
+
+def test_a_path_two_owners_entries_both_place_is_placed_by_neither_and_said(home, registry, capsys):
+    # JSON order must never pick whose token a folder gets
+    (home / "elsewhere/shop").mkdir(parents=True)
+    p = str(home / "elsewhere/shop")
+    for repos in ({"shop": {"owner": "globex", "path": p}, "acme/shop": {"path": p}},
+                  {"acme/shop": {"path": p}, "shop": {"owner": "globex", "path": p}}):
+        registry(repos)
+        assert paths.path_owner(p) is None
+    assert "acme" in capsys.readouterr().err
+
+
+def test_but_two_entries_placing_it_for_one_owner_place_it(home, registry):
+    (home / "elsewhere/shop").mkdir(parents=True)
+    p = str(home / "elsewhere/shop")
+    registry({"shop": {"owner": "acme", "path": p}, "acme/shop": {"path": p}})
+    assert paths.path_owner(p) == "acme"
+
+
+def test_but_not_one_whose_key_and_owner_disagree(home, registry):
+    (home / "elsewhere/shop").mkdir(parents=True)
+    registry({"acme/shop": {"owner": "globex", "path": str(home / "elsewhere/shop")}})
+    assert paths.path_owner(str(home / "elsewhere/shop")) is None

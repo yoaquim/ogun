@@ -24,6 +24,17 @@ def test_the_token_owner(world, folder, owner):
     assert github.org_resolve(_d(world, folder)) == owner
 
 
+def test_an_owner_keyed_entrys_override_is_its_owners_and_not_another_owners_of_that_name(world, registry):
+    for d in ("Projects/acme/shop", "Projects/globex/shop"):
+        (world / d).mkdir(parents=True)
+    registry({"shop": {"owner": "globex", "github": "globex-org"},
+              "acme/shop": {"github": "acme-labs"}})
+    assert github.org_resolve(_d(world, "Projects/acme/shop")) == "acme-labs"
+    assert github.org_resolve(_d(world, "Projects/globex/shop")) == "globex-org"
+    registry({"shop": {"owner": "globex", "github": "globex-org"}})
+    assert github.org_resolve(_d(world, "Projects/acme/shop")) == "acme"
+
+
 def test_a_subfolder_named_like_an_entry_gets_no_override(world):
     (world / "Projects/personal/plain/oddball").mkdir()
     assert github.org_resolve(_d(world, "Projects/personal/plain/oddball")) == "personal"

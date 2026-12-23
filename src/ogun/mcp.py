@@ -58,7 +58,8 @@ def servers(d: str, quiet: bool = False) -> list[str]:
         else:
             names.append(g)
     repo, owner = os.path.basename(d.rstrip("/")), paths.org_from_path(d)
-    entry = (doc.get("repos") or {}).get(repo) or {}
+    repos = doc.get("repos")
+    entry = paths.entry_in(repos, repo, owner, paths.placed(d))[1] if isinstance(repos, dict) else {}
     if isinstance(entry, dict) and entry.get("mcp"):
         no = paths.refusal(d, entry)
         if no == "unplaced":
@@ -97,10 +98,14 @@ def registry() -> dict[str, list[str]]:
     for r, e in (doc.get("repos") or {}).items():
         if not isinstance(e, dict) or not e.get("mcp"):
             continue
+        keyed, _, name = r.rpartition("/")   # <owner>/<repo>, or <repo> for the owner it declares
+        owner = e.get("owner", keyed or None)
+        if not keyed and isinstance(owner, str) and f"{owner}/{name}" in doc["repos"]:
+            continue   # its owner's own key wins, as servers() finds it
         if isinstance(e.get("path"), str):
             loc = os.path.expanduser(e["path"])
-        elif isinstance(e.get("owner"), str):
-            loc = os.path.join(paths.projects(), e["owner"], r)
+        elif isinstance(owner, str) and owner == (keyed or owner):
+            loc = os.path.join(paths.projects(), owner, name)
         else:
             continue   # no owner: its servers are never given
         if os.path.isdir(loc):

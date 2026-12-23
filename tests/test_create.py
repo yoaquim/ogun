@@ -152,13 +152,17 @@ def test_a_repo_template_with_no_recipe_says_so_and_falls_through(recipes, stub,
 
 
 @pytest.mark.parametrize(("rel", "says"), [
-    ("personal/printer", "for owner 'initech', but this sandbox's owner is 'personal'"),   # basename collision
     ("personal/loose", "declares no `owner`"),
     ("initech/printer/sub/printer", "not the repo it describes"),
-], ids=["another owner", "no owner", "a subfolder named like it"])
+], ids=["no owner", "a subfolder named like it"])
 def test_the_owner_gate_holds_for_the_template_key(recipes, stub, capfd, rel, says):
     img, _, err = pick(recipes, stub, "home", rel, "ogun-work", "ogun-home", capfd=capfd)
     assert img == "ogun-home:latest" and says in err
+
+
+def test_another_owners_same_named_repo_isnt_given_its_template_or_told_about_it(recipes, stub, capfd):
+    img, _, err = pick(recipes, stub, "home", "personal/printer", "ogun-work", "ogun-home", capfd=capfd)
+    assert img == "ogun-home:latest" and "'printer'" not in err and "initech" not in err
 
 
 # ── a team's plugin: mounted under the profile that names it, not another, skipped when not cloned ──
@@ -206,7 +210,7 @@ def test_unless_the_repos_entry_asks_for_it_behind_the_owner_gate(recipes, clone
     assert mounts_for(recipes, "home", "initech/printer") == [str(clone)]
     capfd.readouterr()
     assert mounts_for(recipes, "home", "personal/printer") == []
-    assert "basename collision" in capfd.readouterr().err
+    assert "printer" not in capfd.readouterr().err   # initech's printer isn't personal's: nothing to say
 
 
 # ── a create, end to end against the stub ──

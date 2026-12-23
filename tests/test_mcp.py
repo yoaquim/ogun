@@ -331,6 +331,22 @@ def test_og_mcps_registry_is_this_macs_a_profiles_server_listed_a_repo_not_check
     assert mcp.registry() == {"search": ["every sandbox"], "db-fern": ["fern"], "notes": ["every sandbox"]}
 
 
+def test_an_owner_keyed_entry_is_listed_where_its_owner_checks_it_out(home, registry):
+    for d in ("Projects/acme/shop", "Projects/globex/shop"):
+        (home / d).mkdir(parents=True)
+    registry({"shop": {"owner": "globex", "mcp": ["notes"]}, "acme/shop": {"mcp": ["tracker"]},
+              "initech/shop": {"mcp": ["away"]}})   # initech's shop isn't checked out here
+    assert mcp.registry() == {"tracker": ["acme/shop"], "notes": ["shop"]}
+    assert mcp.servers(str(home / "Projects/acme/shop"), quiet=True) == ["tracker"]
+
+
+def test_a_bare_entry_its_owners_own_key_shadows_isnt_listed(home, registry):
+    (home / "Projects/acme/shop").mkdir(parents=True)
+    registry({"shop": {"owner": "acme", "mcp": ["notes"]}, "acme/shop": {"mcp": ["tracker"]}})
+    assert mcp.registry() == {"tracker": ["acme/shop"]}
+    assert mcp.servers(str(home / "Projects/acme/shop"), quiet=True) == ["tracker"]
+
+
 def test_so_another_profile_doesnt_list_that_server(multi):
     multi("home")
     assert "search" not in mcp.registry()
