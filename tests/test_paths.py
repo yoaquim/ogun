@@ -335,6 +335,24 @@ def test_an_owner_keyed_entry_can_place_a_repo_by_its_path(home, registry):
     assert paths.path_owner(str(home / "elsewhere/shop")) == "acme"
 
 
+def test_a_path_two_owners_entries_both_place_is_placed_by_neither_and_said(home, registry, capsys):
+    # JSON order must never pick whose token a folder gets
+    (home / "elsewhere/shop").mkdir(parents=True)
+    p = str(home / "elsewhere/shop")
+    for repos in ({"shop": {"owner": "globex", "path": p}, "acme/shop": {"path": p}},
+                  {"acme/shop": {"path": p}, "shop": {"owner": "globex", "path": p}}):
+        registry(repos)
+        assert paths.path_owner(p) is None
+    assert "acme" in capsys.readouterr().err
+
+
+def test_but_two_entries_placing_it_for_one_owner_place_it(home, registry):
+    (home / "elsewhere/shop").mkdir(parents=True)
+    p = str(home / "elsewhere/shop")
+    registry({"shop": {"owner": "acme", "path": p}, "acme/shop": {"path": p}})
+    assert paths.path_owner(p) == "acme"
+
+
 def test_but_not_one_whose_key_and_owner_disagree(home, registry):
     (home / "elsewhere/shop").mkdir(parents=True)
     registry({"acme/shop": {"owner": "globex", "path": str(home / "elsewhere/shop")}})

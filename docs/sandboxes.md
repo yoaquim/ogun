@@ -146,7 +146,8 @@ A checkout looks up its owner's key first, then the bare name. A bare entry that
 another owner is that owner's repo: this one has no entry, and nothing is said about it.
 An owner-keyed entry takes its owner from its key; one whose `owner` names someone else is
 refused, with a warning. `og project add` in a repo whose bare name is another owner's
-seeds `<owner>/<repo>`.
+seeds `<owner>/<repo>`. Two entries that place the same `path` for different owners place
+it for neither, with a warning, so their order in the file never picks the token.
 
 ## Removing
 

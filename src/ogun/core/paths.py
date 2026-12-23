@@ -139,18 +139,21 @@ def _in_root(d: str) -> tuple[str, bool] | None:
 
 
 _OWNER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,60}")
+_ambiguous: set[str] = set()   # folders already said to be placed by two owners' entries
 
 
 def path_owner(d: str) -> str | None:
     """The owner a registry entry declares for exactly this directory (`path`),
     for a repo outside every project folder. Only an entry with an owner, keyed
     by the path's basename (<owner>/<basename>: that owner, unless it declares
-    another), whose path lies outside them all."""
+    another), whose path lies outside them all. Two owners' entries placing one
+    path place it for neither, said once."""
     if not os.path.isdir(d):
         return None
     r = real(d)
     repos = (read_registry() or {}).get("repos", {})
     folders = [real(f) for f, _ in roots()]
+    found: set[str] = set()
     for key, e in repos.items() if isinstance(repos, dict) else ():
         p, owner = (e.get("path"), e.get("owner")) if isinstance(e, dict) else (None, None)
         keyed, _, name = key.rpartition("/")
@@ -168,8 +171,15 @@ def path_owner(d: str) -> str | None:
         if any(rp == root or rp.startswith(root + os.sep) for root in folders):
             continue
         if rp == r and os.path.basename(rp) == key:
-            return owner
-    return None
+            found.add(owner)
+    if len(found) > 1:
+        # two owners' entries place it: JSON order must never pick whose token it gets
+        if r not in _ambiguous:
+            _ambiguous.add(r)
+            log.warn(f"  {log.WARNING} {log.path(d)} is placed by entries for {', '.join(sorted(found))}, "
+                     "so it counts as placed by neither: keep one", err=True)
+        return None
+    return found.pop() if found else None
 
 
 def org_from_path(d: str) -> str:
