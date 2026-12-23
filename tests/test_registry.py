@@ -328,6 +328,12 @@ def test_a_grant_goes_to_the_owner_keyed_entry_once_there_is_one(registry):
     assert d["umbrella/web"]["repos"]["read"] == ["umbrella/api"] and d["web"] == {"owner": "other"}
 
 
+def test_an_owner_keyed_entry_needs_no_owner_field_to_take_a_grant(registry):
+    f = registry({"umbrella/web": {"repos": {"read": [], "write": []}}})
+    assert reg.record("web", "umbrella", "umbrella/api", "read") is True
+    assert json.loads(f.read_text())["repos"] == {"umbrella/web": {"repos": {"read": ["umbrella/api"], "write": []}}}
+
+
 def test_an_owner_keyed_entry_whose_owner_disagrees_is_refused_not_rewritten(registry):
     f = registry({"umbrella/web": {"owner": "other"}})
     with pytest.raises(reg.Refused, match="umbrella/web"):

@@ -174,7 +174,7 @@ def record(entry: str, org: str, rid: str, mode: str) -> bool:
     if e is None:
         e = repos[key] = {"owner": org}
         log.info(f"new entry '{key}' in {f.name}, owner {org}")
-    own = e.get("owner")
+    own = e.get("owner", org if key == f"{org}/{entry}" else None)   # an owner-keyed entry is its key's owner's
     if own is None:
         # basenames collide across owners; an ownerless entry can't prove it is this repo's
         raise Refused(f"entry '{key}' declares no owner — set \"owner\": \"{org}\" on it in {f.name} first")
