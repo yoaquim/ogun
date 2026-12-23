@@ -340,6 +340,13 @@ def test_an_owner_keyed_entry_is_listed_where_its_owner_checks_it_out(home, regi
     assert mcp.servers(str(home / "Projects/acme/shop"), quiet=True) == ["tracker"]
 
 
+def test_a_bare_entry_its_owners_own_key_shadows_isnt_listed(home, registry):
+    (home / "Projects/acme/shop").mkdir(parents=True)
+    registry({"shop": {"owner": "acme", "mcp": ["notes"]}, "acme/shop": {"mcp": ["tracker"]}})
+    assert mcp.registry() == {"tracker": ["acme/shop"]}
+    assert mcp.servers(str(home / "Projects/acme/shop"), quiet=True) == ["tracker"]
+
+
 def test_so_another_profile_doesnt_list_that_server(multi):
     multi("home")
     assert "search" not in mcp.registry()

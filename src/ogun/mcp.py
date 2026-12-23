@@ -100,6 +100,8 @@ def registry() -> dict[str, list[str]]:
             continue
         keyed, _, name = r.rpartition("/")   # <owner>/<repo>, or <repo> for the owner it declares
         owner = e.get("owner", keyed or None)
+        if not keyed and isinstance(owner, str) and f"{owner}/{name}" in doc["repos"]:
+            continue   # its owner's own key wins, as servers() finds it
         if isinstance(e.get("path"), str):
             loc = os.path.expanduser(e["path"])
         elif isinstance(owner, str) and owner == (keyed or owner):
