@@ -237,6 +237,16 @@ def test_a_cross_owner_grant_is_refused_and_nothing_recorded(in_plain, og):
     assert "umbrella/shop-b" not in json.dumps(_grants(in_plain, "plain"))
 
 
+def test_a_checkout_nested_inside_an_owner_folder_is_no_entrys_repo_and_gets_no_grant(in_plain, og, monkeypatch):
+    nested = in_plain / "Projects/personal/sub/plain"   # same name as the placed plain: never its entry
+    _git(nested)
+    monkeypatch.chdir(nested)
+    before = (in_plain / ".config/ogun/registry.json").read_text()
+    code, _, err = og("project", "add", "planner")
+    assert code == 1 and "isn't a repo" in err
+    assert (in_plain / ".config/ogun/registry.json").read_text() == before
+
+
 @pytest.mark.parametrize("target", ["ghost", "notes", "plain"])
 def test_no_checkout_not_a_checkout_and_the_repo_itself_are_refused(in_plain, og, target):
     assert og("project", "add", target)[0] == 1

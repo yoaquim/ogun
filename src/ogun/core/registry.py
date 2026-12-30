@@ -75,19 +75,19 @@ def push_url(target: str) -> str:
 
 
 def receiver(start: str = ".") -> tuple[str, str, str]:
-    """(repo root, its owner, its entry name): the repo at start, here by default,
-    gets the grant. The ROOT, since a subdirectory's basename names no repo."""
+    """(repo root, its owner, its entry name) of the repo at start: the ROOT, as a subdirectory's basename names no repo."""
     try:
         top = subprocess.run(["git", "-C", start, "rev-parse", "--show-toplevel"],
                              capture_output=True, text=True, check=True).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         top = ""
     if not top:
-        raise Refused("not inside a git repo — run from the repo that gets the grant" if start == "."
-                      else f"{start} isn't inside a git repo")
+        raise Refused("not inside a git repo — run from the repo that gets the grant" if start == "." else f"{start} isn't inside a git repo")
     d = paths.real(top)
     if not paths.org_explicit(d):
         raise Refused(f"{d} does not name an owner ({paths.shown_repo()}) — grants need one")
+    if not paths.placed(d):   # its name's entry describes another folder: the grant would land there
+        raise Refused(f"{d} isn't a repo right in a project folder, nor one an entry places by path — no entry is its own")
     return d, paths.org_from_path(d), os.path.basename(d)
 
 
