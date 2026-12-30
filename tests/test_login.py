@@ -39,6 +39,19 @@ def test_one_that_fails_says_so_names_the_retry_and_records_nothing(og, home, fa
     assert "✓" not in out and changes_log(home) == ""
 
 
+@pytest.mark.parametrize("cmd", ["login", "logout"])
+def test_ctrl_c_at_sbxs_prompt_is_one_that_didnt_finish_not_a_traceback(og, home, monkeypatch, cmd):
+    from ogun.core import sbx
+
+    def interrupted(*args, **kw):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(sbx, "run", interrupted)
+    code, out, err = og(cmd)
+    assert code == 130
+    assert "didn't finish" in err and f"og {cmd}" in err.split("didn't finish", 1)[1] and "Traceback" not in err
+    assert "✓" not in out and changes_log(home) == ""
+
+
 @pytest.mark.parametrize("args", [["login", "--force"], ["login", "me"], ["logout", "now"]])
 def test_an_argument_is_a_usage_error_that_runs_nothing(og, fakes, args):
     code, _, err = og(*args)
