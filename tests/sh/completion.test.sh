@@ -121,7 +121,11 @@ printf '{"mcp": ["notes"], "repos": {"fern": {"path": "%s", "mcp": ["db-fern"]},
   "$FIX/mcp/fern" "$FIX/mcp/cub" > "$FIX/mcp/registry.json"
 # og reads it from its config folder, where a link to it is as good as the file
 mkdir -p "$FIX/home/.config/ogun"; ln -sfn "$FIX/mcp/registry.json" "$FIX/home/.config/ogun/registry.json"
-expect_cmd 0 "og mcp <TAB>: ls auth load" bash -c 'only "$(comp mcp "")" "auth load ls "'
+expect_cmd 0 "og mcp <TAB>: ls add auth load" bash -c 'only "$(comp mcp "")" "add auth load ls "'
+mkdir -p "$FIX/cwd/shop"
+expect_cmd 0 "og mcp add <server> <TAB>: its flags; --repo <TAB> a folder; --url <TAB> yours to type" \
+  bash -c 'only "$(comp mcp add db-shop "")" "--all --repo --url " && has "$(comp mcp add db-shop --repo "")" shop \
+           && [ -z "$(comp mcp add db-shop --url "")" ]'
 # the only case here that runs og: the rest of the file needs no Python
 if [[ -n "$OG_PY" ]]; then
   expect_cmd 0 "…og mcp auth <TAB>: --all and the registry's servers (through og)" \
