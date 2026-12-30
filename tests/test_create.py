@@ -1,6 +1,6 @@
 """create: the sign-in check. sbx signed out of Docker fails a create halfway, with
 a 401 and an `sbx env rm` hint that doesn't apply, so a create asks first and
-stops with `sbx login` as the line to run. Only that answer stops it: any other
+stops with `og login` as the line to run. Only that answer stops it: any other
 failure is left to the steps that already report it."""
 
 import io
@@ -30,12 +30,12 @@ def test_signed_in_passes_silently(fakes, capfd):
     assert "".join(capfd.readouterr()) == ""
 
 
-def test_signed_out_refuses_with_sbx_login_as_the_line_to_run(fakes, capfd):
+def test_signed_out_refuses_with_og_login_as_the_line_to_run(fakes, capfd):
     ls(fakes, SIGNED_OUT, 1)
     assert not create.signed_in()
     out = "".join(capfd.readouterr())
     assert "not signed in to Docker" in out and "\n" in out.split("not signed in to Docker", 1)[1]
-    assert "sbx login" in out.split("not signed in to Docker", 1)[1]
+    assert "og login" in out.split("not signed in to Docker", 1)[1]
 
 
 def test_a_bare_401_counts_as_signed_out_too(fakes):
@@ -55,7 +55,7 @@ def test_a_create_stops_at_the_check_before_writing_anything(fakes, home, capfd)
     d.mkdir(parents=True)
     assert not create.create("demo", "personal", str(d))
     out = "".join(capfd.readouterr())
-    assert "sbx login" in out and "wrote" not in out
+    assert "og login" in out and "wrote" not in out
     assert not (d / ".sbxenv.yaml").exists()
 
 
@@ -703,7 +703,7 @@ def test_sbx_creates_it_and_tab_completion_learns_its_name(home, fakes):
 def test_a_create_sbx_refuses_signed_out_gets_the_sign_in_line(home, fakes, capfd):
     fakes.sbx.answer(["env", "create"], stderr=SIGNED_OUT, code=1)
     assert not create.env_create("mk", Path("/w/.sbxenv.yaml"))
-    assert "sbx login" in capfd.readouterr().err
+    assert "og login" in capfd.readouterr().err
 
 
 def test_any_other_create_failure_says_what_sbx_said(home, fakes, capfd):

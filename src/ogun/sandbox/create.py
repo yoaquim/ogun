@@ -26,7 +26,7 @@ SIGNED_OUT_RE = re.compile(r"not signed in|not authenticated|401 Unauthorized", 
 
 
 def _signed_out_hint() -> None:
-    log.err("og: sbx is not signed in to Docker on this Mac; sign in, then retry:", fix=log.cmd("sbx login"))
+    log.err("og: sbx is not signed in to Docker on this Mac; sign in, then retry:", fix=log.cmd("og login"))
 
 
 def signed_in() -> bool:

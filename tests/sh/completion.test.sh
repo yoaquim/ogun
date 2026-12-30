@@ -108,6 +108,8 @@ expect_cmd 0 "og project <TAB>: ls add; ls → --json, add → --write" \
   bash -c 'only "$(comp project "")" "add ls " && only "$(comp project ls "")" "--json " && only "$(comp project add repo "")" "--write "'
 expect_cmd 0 "og ls <TAB>: --json; og tidy <TAB>: --rm; og help <TAB>: the commands" \
   bash -c 'only "$(comp ls "")" "--json " && only "$(comp tidy "")" "--rm " && o=$(comp help ""); has "$o" ship && has "$o" template && ! has "$o" cub'
+expect_cmd 0 "og login <TAB>, og logout <TAB>: nothing, as they take nothing; og help <TAB> names both" \
+  bash -c '[ -z "$(comp login "")" ] && [ -z "$(comp logout "")" ] && o=$(comp help ""); has "$o" login && has "$o" logout'
 expect_cmd 0 "og net: --all or a sandbox, then one of --read-only, --deny, --rm until one is given; never the create flags" \
   bash -c 'o=$(comp net ""); has "$o" cub && has "$o" --all && ! has "$o" --sync \
            && only "$(comp net cub x.example "")" "--deny --read-only --rm " && [ -z "$(comp net cub x.example --rm "")" ]'

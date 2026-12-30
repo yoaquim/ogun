@@ -81,7 +81,7 @@ _og_name_chars() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; }
 # where a name goes, its subcommands and flags after — never the command list.
 # every command's name, as text: a Tab starts no program for it. The same list as
 # src/ogun/help.py's COMMANDS (tests/sh/shared-values.test.sh)
-_OG_COMP_CMDS="ls attach sh ports doctor stop ssh rm net allow style skills policy log pass token give ship take scan tidy project mcp template help"
+_OG_COMP_CMDS="ls attach sh ports doctor login logout stop ssh rm net allow style skills policy log pass token give ship take scan tidy project mcp template help"
 _og_comp_cmds() { printf '%s\n' $_OG_COMP_CMDS; }
 # _og_dequote <word>: the word as typed, unquoted (with\ s, "with s, 'with s → with s):
 # what a file is named, which compgen and a name compare need
@@ -184,7 +184,7 @@ _og_complete_args() {
         help:2) _og_comp_words "$(_og_comp_cmds)"; return ;;
         ship:2) _og_comp_words "$(_og_comp_names)"; return ;;
         ship:*) [[ "$prev" == --* ]] && COMPREPLY=() || _og_comp_words "--remote --branch --base --commits --tree"; return ;;
-        attach:*|sh:*|ssh:*|ls:*|tidy:*|policy:*|scan:*|template:*|help:*|token:*|skills:*)
+        attach:*|sh:*|ssh:*|ls:*|tidy:*|policy:*|scan:*|template:*|help:*|token:*|skills:*|login:*|logout:*)
             COMPREPLY=(); return ;;
         *)  # `ogun <name> …`: the create/attach flags, and what the one before wants
             case "$prev" in

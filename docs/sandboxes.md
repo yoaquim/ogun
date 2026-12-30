@@ -52,7 +52,7 @@ signing, a hook), the `git init` it followed is undone.
 
 | # | Step |
 |---|---|
-| 1 | **refuses** unless sbx is signed in to Docker (otherwise: run `sbx login`), ssh-agent forwarding is off and `~/.ssh/sandbox` holds nothing trusted |
+| 1 | **refuses** unless sbx is signed in to Docker (otherwise: run `og login`), ssh-agent forwarding is off and `~/.ssh/sandbox` holds nothing trusted |
 | 2 | picks the [template](templates.md) and reserves the exchange box |
 | 3 | writes `.sbxenv.yaml`: the repo as the read-write workspace, plus read-only mounts (below), and lists them |
 | 4 | mirrors skills, then `sbx env create`, approving sbx's plan of that same file: what sbx printed shows only if the create fails (or with `-vv`) |

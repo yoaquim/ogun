@@ -201,6 +201,8 @@ names (`[ok]`, `[warn]`, `[error]`), never a color by name.
 | `og ports <name>` | table: what's published |
 | `og ports` | classic: one done line |
 | `og doctor` | classic: a section for sbx, one for og, each check a note or a warning with its fix |
+| `og login` | classic: sbx's own sign-in as it prints it, then one done line |
+| `og logout` | classic: sbx's own sign-out, then one done line |
 | `og template ls` | table, with how to build what isn't, at its foot |
 | `og template rm` | classic: one done line |
 | `og template` | classic: a build's steps |
