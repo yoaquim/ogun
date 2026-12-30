@@ -7,7 +7,7 @@ and the registry as they were (docs/appendix/mcp-gateway.md)."""
 import sys
 
 from ogun import mcp
-from ogun.core import config, log, registry, sbx
+from ogun.core import config, log, paths, registry, sbx
 
 
 def _parse(rest: list[str]) -> tuple[str, str | None, str | None, bool] | None:
@@ -40,14 +40,28 @@ def _parse(rest: list[str]) -> tuple[str, str | None, str | None, bool] | None:
     return server, opts["--url"], opts["--repo"], every
 
 
-def grant_repo(entry: str, org: str, server: str) -> bool:
-    """Put the server on this repo's entry's `mcp` list (registry.owned_entry);
-    False when it was already there."""
-    f, d = registry.read_for_change()
+def _repo_list(d: dict, entry: str, org: str) -> tuple[str, dict, bool, list]:
+    """(key, entry, whether it's new, its mcp list) for org's repo in d; Refused
+    when the entry isn't this repo's (registry.owned_entry) or its mcp isn't a list."""
     key, e, new = registry.owned_entry(d, entry, org)
     have = e.get("mcp") or []
     if not isinstance(have, list):
-        raise registry.Refused(f"'{key}'s mcp in {f.name} isn't a list — fix it first")
+        raise registry.Refused(f"'{key}'s mcp in {paths.registry_file().name} isn't a list — fix it first")
+    return key, e, new, have
+
+
+def _top_list(d: dict) -> list:
+    top = d.setdefault("mcp", [])
+    if not isinstance(top, list):
+        raise registry.Refused(f"the top-level mcp in {paths.registry_file().name} isn't a list — fix it first")
+    return top
+
+
+def grant_repo(entry: str, org: str, server: str) -> bool:
+    """Put the server on this repo's entry's `mcp` list; False when it was
+    already there."""
+    f, d = registry.read_for_change()
+    key, e, new, have = _repo_list(d, entry, org)
     if server in have:
         log.info(f"{key} already gets {server}: nothing to change")
         return False
@@ -64,9 +78,7 @@ def grant_every(server: str, profile: str) -> bool:
     (a registry may serve several, and the server is registered on this one);
     with no profile, for every Mac. False when every sandbox here already gets it."""
     f, d = registry.read_for_change()
-    top = d.setdefault("mcp", [])
-    if not isinstance(top, list):
-        raise registry.Refused(f"the top-level mcp in {f.name} isn't a list — fix it first")
+    top = _top_list(d)
     who = f"every sandbox under profile {profile}" if profile else "every sandbox"
     g = next((g for g in top if isinstance(g, dict) and g.get("name") == server), None)
     if server in top or (profile and g is not None and profile in config.profiles_of(g)):
@@ -114,12 +126,13 @@ def _checked(server: str, url: str | None, repo: str | None, every: bool) -> tup
     if url is not None and not url.startswith("https://"):
         log.err(f"og mcp: {server}'s url must start with https://")
         return None
-    try:
+    try:   # the registry's checks run on a copy now, so a refusal comes before sbx registers anything
         if every:
+            _top_list(registry.read_for_change()[1])
             target = (None, None, None, config.label())
         else:
             root, org, entry = registry.receiver(repo or ".")
-            registry.owned_entry(registry.read_for_change()[1], entry, org)   # refuses now, nothing written
+            _repo_list(registry.read_for_change()[1], entry, org)
             target = (root, org, entry, "")
     except registry.Refused as e:
         log.err(f"og mcp: {e}")

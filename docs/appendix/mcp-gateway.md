@@ -23,8 +23,9 @@ ogun mcp                               # each server's login, and the repos that
 | loading | into the running sandboxes it was given to (with `--all`, every one), live. After a new login, into every running sandbox that uses it. A stopped one gets it at its next attach |
 
 Everything that can refuse is checked before anything is registered: a bad name or URL, a folder
-that names no owner, an entry that can't prove it's this repo's, `--url` for a server already
-registered, or none for one that isn't. A refused add changes neither the gateway nor the
+that names no owner or isn't the repo an entry describes (one nested inside another folder under
+the owner's, say), an entry that can't prove it's this repo's, a registry whose `mcp` list isn't
+a list, `--url` for a server already registered, or none for one that isn't. A refused add changes neither the gateway nor the
 registry, and a server already on the list changes nothing.
 
 - A server's name is yours to pick.

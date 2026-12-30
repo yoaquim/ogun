@@ -476,6 +476,29 @@ def test_a_folder_that_names_no_owner_is_refused_before_anything_is_registered(o
     assert code == 1 and "owner" in out + err and acts(fakes.sbx) == []
 
 
+def test_a_checkout_nested_inside_an_owner_folder_is_refused_before_anything_is_registered(og, gw, home, fakes):
+    d = home / "Projects/acme/sub/fern"   # fern's name, but not the fern its entry describes
+    d.mkdir(parents=True)
+    _here(fakes, d)
+    before = (home / ".config/ogun/registry.json").read_text()
+    code, out, err = og("mcp", "add", "db-shop", "--url", URL, "--repo", str(d), stdin="")
+    assert code == 1 and "isn't a repo" in out + err and acts(fakes.sbx) == []
+    assert (home / ".config/ogun/registry.json").read_text() == before
+
+
+@pytest.mark.parametrize("args, broken", [
+    (["--all"], {"mcp": {}, "repos": {}}),
+    (["--all"], "not json"),
+    ([], {"mcp": [], "repos": {"fern": {"owner": "acme", "mcp": "db-fern"}}}),
+])
+def test_a_registry_that_cant_take_the_grant_is_refused_before_anything_is_registered(og, gw, home, fern, fakes, args, broken):
+    f = home / ".config/ogun/registry.json"
+    f.write_text(broken if isinstance(broken, str) else json.dumps(broken))
+    before = f.read_text()
+    code = og("mcp", "add", "db-shop", "--url", URL, *(args or ["--repo", str(fern)]), stdin="")[0]
+    assert code == 1 and acts(fakes.sbx) == [] and f.read_text() == before
+
+
 def test_an_entry_keyed_for_this_owner_declaring_another_is_refused_first(og, gw, home, registry, fern):
     registry({"acme/fern": {"owner": "globex"}})
     code, out, err = og("mcp", "add", "db-shop", "--url", URL, "--repo", str(fern), stdin="")
