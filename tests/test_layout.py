@@ -24,7 +24,7 @@ def test_each_concern_is_a_subpackage():
 
 
 def test_no_module_sits_loose_beside_them_but_the_entry_and_its_commands():
-    assert {f.name for f in SRC.glob("*.py")} == {"__init__.py", "cli.py", "help.py", "ship.py", "mcp.py"}
+    assert {f.name for f in SRC.glob("*.py")} == {"__init__.py", "cli.py", "help.py", "ship.py", "mcp.py", "mcp_add.py"}
 
 
 def test_the_in_sandbox_scripts_live_together_outside_the_package():

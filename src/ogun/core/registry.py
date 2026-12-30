@@ -74,16 +74,20 @@ def push_url(target: str) -> str:
     return f"https://github.com/{rid}"
 
 
-def receiver() -> tuple[str, str, str]:
-    """(repo root, its owner, its entry name): the repo standing here gets the grant.
-    The ROOT, since a subdirectory's basename names no repo."""
+def receiver(start: str = ".") -> tuple[str, str, str]:
+    """(repo root, its owner, its entry name) of the repo at start: the ROOT, as a subdirectory's basename names no repo."""
     try:
-        top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True).stdout.strip()
+        top = subprocess.run(["git", "-C", start, "rev-parse", "--show-toplevel"],
+                             capture_output=True, text=True, check=True).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
-        raise Refused("not inside a git repo — run from the repo that should read the other") from None
+        top = ""
+    if not top:
+        raise Refused("not inside a git repo — run from the repo that gets the grant" if start == "." else f"{start} isn't inside a git repo")
     d = paths.real(top)
     if not paths.org_explicit(d):
         raise Refused(f"{d} does not name an owner ({paths.shown_repo()}) — grants need one")
+    if not paths.placed(d):   # its name's entry describes another folder: the grant would land there
+        raise Refused(f"{d} isn't a repo right in a project folder, nor one an entry places by path — no entry is its own")
     return d, paths.org_from_path(d), os.path.basename(d)
 
 
@@ -158,28 +162,51 @@ def grant_id(target: str, org: str, entry: str, mode: str) -> tuple[str, str]:
     return rid, mode
 
 
-def record(entry: str, org: str, rid: str, mode: str) -> bool:
-    """Add the grant to this repo's entry, seeding one for a repo the registry
-    hasn't seen (keyed <owner>/<repo> when another owner's repo has the name);
-    False when it was already there. A grant lives in exactly one of read and write."""
-    f = paths.registry_file().resolve()   # through a link: the file it points at, never the link replaced
-    d = paths.read_registry()
-    if d is None:
-        raise Refused(f"{f.name} can't be read as a JSON object — fix it first")
+def owned_entry(d: dict, entry: str, org: str) -> tuple[str, dict, bool]:
+    """(its key, the entry, whether it's new) for org's repo called entry in d, seeding
+    one for a repo it hasn't seen (keyed <owner>/<repo> when another owner's repo has
+    the name). Refused when it can't prove it is this repo's: no owner, or not its key's."""
+    name = paths.registry_file().name
     repos = d.setdefault("repos", {})
     key, _ = paths.entry_in(repos, entry, org)
     if key == entry and key in repos and isinstance(repos[key], dict) and repos[key].get("owner") not in (None, org):
         key = f"{org}/{entry}"   # the bare name is another owner's repo
-    e = repos.get(key)
-    if e is None:
-        e = repos[key] = {"owner": org}
-        log.info(f"new entry '{key}' in {f.name}, owner {org}")
+    new = key not in repos
+    e = repos.setdefault(key, {"owner": org})
+    if not isinstance(e, dict):
+        raise Refused(f"entry '{key}' in {name} isn't an object — fix it first")
     own = e.get("owner", org if key == f"{org}/{entry}" else None)   # an owner-keyed entry is its key's owner's
     if own is None:
         # basenames collide across owners; an ownerless entry can't prove it is this repo's
-        raise Refused(f"entry '{key}' declares no owner — set \"owner\": \"{org}\" on it in {f.name} first")
+        raise Refused(f"entry '{key}' declares no owner — set \"owner\": \"{org}\" on it in {name} first")
     if own != org:
-        raise Refused(f"'{key}' in {f.name} is keyed for {org} but declares owner {own} — fix one of them")
+        raise Refused(f"'{key}' in {name} is keyed for {org} but declares owner {own} — fix one of them")
+    return key, e, new
+
+
+def read_for_change() -> tuple[Path, dict]:
+    """(the file, the registry) for a change written back with save()."""
+    f = paths.registry_file().resolve()   # through a link: the file it points at, never the link replaced
+    d = paths.read_registry()
+    if d is None:
+        raise Refused(f"{f.name} can't be read as a JSON object — fix it first")
+    return f, d
+
+
+def save(f: Path, d: dict, change: str) -> None:
+    """Write the changed registry back, and record the change in og's log."""
+    files.write_json(f, d, ascii=False, newline=True)
+    log.file("wrote", f)
+    log.record(f"registry: {change}")
+
+
+def record(entry: str, org: str, rid: str, mode: str) -> bool:
+    """Add the grant to this repo's entry (owned_entry); False when it was
+    already there. A grant lives in exactly one of read and write."""
+    f, d = read_for_change()
+    key, e, new = owned_entry(d, entry, org)
+    if new:
+        log.info(f"new entry '{key}' in {f.name}, owner {org}")
     r = e.setdefault("repos", {"read": [], "write": []})
     if rid in (r.get(mode) or []):
         log.info(f"{key} already has {rid}: nothing to change")
@@ -188,9 +215,7 @@ def record(entry: str, org: str, rid: str, mode: str) -> bool:
     other = {"read": "write", "write": "read"}.get(mode)
     if other and rid in (r.get(other) or []):
         r[other].remove(rid)
-    files.write_json(f, d, ascii=False, newline=True)
-    log.file("wrote", f)
-    log.record(f"registry: {key} gets {rid} ({mode})")
+    save(f, d, f"{key} gets {rid} ({mode})")
     log.ok({"read": f"{entry} now reads {rid}", "push": f"{entry} may push to {rid}",
             "write": f"{entry} reads {rid} and may push to it"}[mode])
     return True

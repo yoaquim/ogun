@@ -170,9 +170,14 @@ _og_complete_args() {
         template:2) _og_comp_words "ls rm $(_og_template_recipes)"; return ;;
         template:3) [[ "${COMP_WORDS[2]}" == ls ]] && _og_comp_words --json || COMPREPLY=(); return ;;
         project:2) _og_comp_words "ls add"; return ;;
-        mcp:2) _og_comp_words "ls auth load"; return ;;
+        mcp:2) _og_comp_words "ls add auth load"; return ;;
         mcp:3) case "${COMP_WORDS[2]}" in ls) _og_comp_words --json ;; auth) _og_comp_words "--all $(_og_mcp_registry | cut -f1)" ;; load) _og_comp_words "$(_og_comp_names)" ;; *) COMPREPLY=() ;; esac; return ;;
-        mcp:*) COMPREPLY=(); return ;;
+        mcp:*)   # og mcp add <server>: its flags, a folder after --repo, nothing after --url
+            if [[ "${COMP_WORDS[2]}" != add ]]; then COMPREPLY=()
+            elif [[ "$prev" == --repo ]]; then compopt -o filenames 2>/dev/null; _og_reply < <(compgen -d -- "$(_og_dequote "$cur")")
+            elif [[ "$prev" == --url ]]; then COMPREPLY=()
+            else _og_comp_words "--url --repo --all"; fi
+            return ;;
         project:*) case "${COMP_WORDS[2]}" in ls) _og_comp_words --json ;; add) _og_comp_words --write ;; *) COMPREPLY=() ;; esac; return ;;
         ls:2) _og_comp_words --json; return ;;
         tidy:2) _og_comp_words --rm; return ;;

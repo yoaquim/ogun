@@ -2,24 +2,35 @@
 
 Reference for og's MCP gateway (`og mcp`).
 
-## Registering servers (once, on the Mac)
+## Adding a server
 
-Register only the servers this Mac uses (`ogun mcp` lists them). A server can serve every
-sandbox (the registry's top-level `mcp`) or one repo's (its entry's `mcp`). For a service
-with a database per project, say, one server per repo:
+`ogun mcp add` registers a server with the gateway and gives it to sandboxes, in one step:
 
 ```bash
-sbx mcp add db-cub         --url https://mcp.db.example.com/cub
-sbx mcp add db-widgets     --url https://mcp.db.example.com/widgets
-ogun mcp auth db-cub              # a server that logs in with OAuth opens the browser
+ogun mcp add db-cub --url https://mcp.db.example.com/cub   # register it, and give it to the repo here
+ogun mcp add db-cub --repo ~/Projects/acme/widgets         # already registered: give it to another repo
+ogun mcp add notes --url https://mcp.notes.example.com/mcp --all   # every sandbox on this profile's Macs
 
-sbx mcp ls
 ogun mcp                               # each server's login, and the repos that get it
 ```
 
+| Part | Does |
+|---|---|
+| `--url <url>` | registers the server (`sbx mcp add <server> --url <url>`), https only. Leave it out for a server already registered; give it for one that isn't |
+| the repo | the repo you're in, or `--repo <folder>`: the server goes on its entry's `mcp` list, under the same owner rules as the rest of the registry ([Per project](#per-project)). A repo with no entry gets one, with its owner |
+| `--all` | the registry's top-level list instead, as `{"name": …, "profiles": [<this Mac's profile>]}`: the server was registered on this Mac, and a registry may serve several. With no profile, a plain name, for every Mac |
+| the login | a server whose login isn't `authorized` opens the browser at a terminal, or prints the `ogun mcp auth` line anywhere else |
+| loading | into the running sandboxes it was given to (with `--all`, every one), live. After a new login, into every running sandbox that uses it. A stopped one gets it at its next attach |
+
+Everything that can refuse is checked before anything is registered: a bad name or URL, a folder
+that names no owner or isn't the repo an entry describes (one nested inside another folder under
+the owner's, say), an entry that can't prove it's this repo's, a registry whose `mcp` list isn't
+a list, `--url` for a server already registered, or none for one that isn't. A refused add changes neither the gateway nor the
+registry, and a server already on the list changes nothing.
+
 - A server's name is yours to pick.
-- Each name must match the repo's `mcp` list in og's registry (`registry.json`).
-- Registrations are host-global and survive `sbx env rm`.
+- Registrations are host-global and survive `sbx env rm`. Register only the servers this Mac uses.
+- For a service with a database per project, say, give each repo its own server.
 
 ## Per project
 
@@ -35,22 +46,12 @@ which reuses the registration's URL and OAuth, and loads them again on every att
 ([Logging in again](#logging-in-again) says why). `.sbxenv.yaml` **can't** name gateway servers:
 each `mcp.servers` entry needs a `url` or `command`, and sbx rejects name-only entries.
 
-A server added to a repo's list reaches its existing sandboxes on their next attach, or now
-with `ogun mcp load <name>`.
+A server added to a repo's list by hand reaches its existing sandboxes on their next attach, or now
+with `ogun mcp load <name>`; `ogun mcp add` loads it at once.
 For a one-off outside the registry, pass `--static-mcp <server>` when creating by
 hand. With none of these, the sandbox would be in dynamic mode (`mcp-find` / `mcp-add`):
 deny those two tools in the agent's settings inside the sandbox, so it can't attach a server
 it wasn't given.
-
-### Adding a server to a repo
-
-```bash
-sbx mcp add db-<repo> --url https://mcp.db.example.com/<repo>
-ogun mcp auth db-<repo>        # a server that logs in with OAuth opens the browser
-```
-
-Then add `"mcp": ["db-<repo>"]`, and its `owner`, to the repo's entry in
-og's registry. Its sandbox gets the server on the next `ogun <name>`.
 
 ## Logging in again
 

@@ -298,7 +298,8 @@ def test_an_unknown_subcommand_or_load_with_no_name_is_a_usage_error_that_calls_
 
 
 def test_og_help_mcp_is_the_usage_line(og):
-    assert "usage: og mcp [ls [--json] | auth <server> | auth --all | load <name>]" in og("help", "mcp")[1]
+    assert ("usage: og mcp [ls [--json] | add <server> [--url <url>] [--repo <folder> | --all] | auth <server> | auth --all | load <name>]"
+            in og("help", "mcp")[1])
 
 
 # ── a registry shared by several Macs ──
@@ -357,3 +358,207 @@ def test_og_mcp_auth_takes_a_profiles_server_under_that_profile(og, multi, fakes
     fakes.sbx.answer(["mcp", "auth", "status"], stdout="[]")
     _, out, err = og("mcp", "auth", "search")
     assert "in registry.json" not in out + err and "no OAuth login sbx knows of" in out + err
+
+
+# ── og mcp add: register a server, and put it on a repo's list ──
+
+URL = "https://mcp.db.example.com/shop"
+
+
+def _here(fakes, d, start=None):
+    """The fake git names d as the repo standing at start (d itself by default)."""
+    fakes.git.answer(["-C", str(start or d), "rev-parse", "--show-toplevel"], stdout=f"{d}\n")
+
+
+def _repos(home) -> dict:
+    return json.loads((home / ".config/ogun/registry.json").read_text())["repos"]
+
+
+@pytest.fixture
+def fern(home, fakes):
+    d = home / "Projects/acme/fern"
+    _here(fakes, d)
+    return d
+
+
+def test_og_mcp_add_registers_the_server_puts_it_on_the_repos_list_and_loads_it(og, gw, home, fern, fakes):
+    code, _, err = og("mcp", "add", "db-shop", "--url", URL, "--repo", str(fern), stdin="")
+    assert code == 0, err
+    assert _repos(home)["fern"]["mcp"] == ["db-fern", "db-shop"]
+    assert [c for c in acts(fakes.sbx) if "db-shop" in c] == [
+        ["mcp", "add", "db-shop", "--url", URL], ["mcp", "load", "db-shop", "--sandbox", "fern"]]
+    assert "registry: fern gets mcp db-shop" in changes_log(home)
+
+
+def test_a_server_already_registered_needs_no_url_and_isnt_registered_again(og, gw, home, fern, fakes):
+    code, _, err = og("mcp", "add", "db-old", "--repo", str(fern), stdin="")
+    assert code == 0, err
+    assert _repos(home)["fern"]["mcp"] == ["db-fern", "db-old"]
+    assert not [c for c in fakes.sbx.calls if c[:2] == ["mcp", "add"]]
+    assert ["mcp", "load", "db-old", "--sandbox", "fern"] in fakes.sbx.calls
+
+
+def test_a_login_it_needs_is_told_without_a_terminal_and_opened_at_one(og, gw, fern, fakes, monkeypatch):
+    out = og("mcp", "add", "db-old", "--repo", str(fern), stdin="")[1]
+    assert "og mcp auth db-old" in out and ["mcp", "auth", "db-old"] not in fakes.sbx.calls
+    s = gw()
+    _here(fakes, fern)
+    _, tty = os.openpty()
+    monkeypatch.setattr(sys, "stdin", os.fdopen(tty))
+    og("mcp", "add", "db-cub", "--repo", str(fern))
+    # a new login reaches every running sandbox that uses it, cub as well
+    assert [c for c in acts(s) if "db-cub" in c] == [["mcp", "auth", "db-cub"],
+                                                          ["mcp", "load", "db-cub", "--sandbox", "fern"],
+                                                          ["mcp", "load", "db-cub", "--sandbox", "cub"]]
+
+
+def test_a_grant_with_no_new_login_reloads_only_the_repo_it_is_for(og, gw, fern, fakes):
+    og("mcp", "add", "db-cub", "--repo", str(fern), stdin="")   # cub has it already: no reload there
+    assert [c for c in fakes.sbx.calls if c[:2] == ["mcp", "load"]] == [["mcp", "load", "db-cub", "--sandbox", "fern"]]
+
+
+def test_only_the_repos_own_running_sandboxes_get_it(og, gw, home, fakes):
+    _here(fakes, home / "Projects/acme/idle")   # idle is stopped: its next attach loads it
+    og("mcp", "add", "db-shop", "--url", URL, "--repo", str(home / "Projects/acme/idle"), stdin="")
+    assert not [c for c in fakes.sbx.calls if c[:2] == ["mcp", "load"]]
+
+
+def test_a_server_already_on_the_list_changes_nothing(og, gw, home, fern, fakes):
+    before = (home / ".config/ogun/registry.json").read_text()
+    code, out, _ = og("mcp", "add", "db-fern", "--repo", str(fern), stdin="")
+    assert code == 0 and "already" in out
+    assert (home / ".config/ogun/registry.json").read_text() == before and acts(fakes.sbx) == []
+
+
+def test_with_no_repo_named_it_is_the_repo_standing_here(og, gw, home, fern, fakes, monkeypatch):
+    monkeypatch.chdir(fern)
+    _here(fakes, fern, start=".")
+    assert og("mcp", "add", "db-old", stdin="")[0] == 0
+    assert _repos(home)["fern"]["mcp"] == ["db-fern", "db-old"]
+
+
+def test_a_repo_with_no_entry_gets_one_with_its_owner(og, gw, home, fakes):
+    d = home / "Projects/acme/shop"
+    d.mkdir()
+    _here(fakes, d)
+    assert og("mcp", "add", "db-shop", "--url", URL, "--repo", str(d), stdin="")[0] == 0
+    assert _repos(home)["shop"] == {"owner": "acme", "mcp": ["db-shop"]}
+
+
+def test_a_bare_entry_of_another_owner_leaves_it_be_and_keys_this_ones_by_owner(og, gw, home, registry, fakes):
+    d = home / "Projects/acme/shop"
+    d.mkdir()
+    _here(fakes, d)
+    registry({"shop": {"owner": "globex", "mcp": ["notes"]}})
+    assert og("mcp", "add", "db-shop", "--url", URL, "--repo", str(d), stdin="")[0] == 0
+    assert _repos(home) == {"shop": {"owner": "globex", "mcp": ["notes"]},
+                            "acme/shop": {"owner": "acme", "mcp": ["db-shop"]}}
+
+
+@pytest.mark.parametrize("args, said", [
+    (["db-fern", "--url", URL], "already registered"),
+    (["db-shop"], "--url"),
+    (["db-shop", "--url", "http://mcp.db.example.com/shop"], "https://"),
+    (["bad name", "--url", URL], "isn't a server name"),
+])
+def test_a_refused_add_changes_nothing_anywhere(og, gw, home, fern, fakes, args, said):
+    before = (home / ".config/ogun/registry.json").read_text()
+    code, out, err = og("mcp", "add", *args, "--repo", str(fern), stdin="")
+    assert code == 1 and said in out + err
+    assert (home / ".config/ogun/registry.json").read_text() == before and acts(fakes.sbx) == []
+
+
+def test_a_folder_that_names_no_owner_is_refused_before_anything_is_registered(og, gw, home, fakes):
+    d = home / "elsewhere/shop"
+    d.mkdir(parents=True)
+    _here(fakes, d)
+    code, out, err = og("mcp", "add", "db-shop", "--url", URL, "--repo", str(d), stdin="")
+    assert code == 1 and "owner" in out + err and acts(fakes.sbx) == []
+
+
+def test_a_checkout_nested_inside_an_owner_folder_is_refused_before_anything_is_registered(og, gw, home, fakes):
+    d = home / "Projects/acme/sub/fern"   # fern's name, but not the fern its entry describes
+    d.mkdir(parents=True)
+    _here(fakes, d)
+    before = (home / ".config/ogun/registry.json").read_text()
+    code, out, err = og("mcp", "add", "db-shop", "--url", URL, "--repo", str(d), stdin="")
+    assert code == 1 and "isn't a repo" in out + err and acts(fakes.sbx) == []
+    assert (home / ".config/ogun/registry.json").read_text() == before
+
+
+@pytest.mark.parametrize("args, broken", [
+    (["--all"], {"mcp": {}, "repos": {}}),
+    (["--all"], "not json"),
+    ([], {"mcp": [], "repos": {"fern": {"owner": "acme", "mcp": "db-fern"}}}),
+])
+def test_a_registry_that_cant_take_the_grant_is_refused_before_anything_is_registered(og, gw, home, fern, fakes, args, broken):
+    f = home / ".config/ogun/registry.json"
+    f.write_text(broken if isinstance(broken, str) else json.dumps(broken))
+    before = f.read_text()
+    code = og("mcp", "add", "db-shop", "--url", URL, *(args or ["--repo", str(fern)]), stdin="")[0]
+    assert code == 1 and acts(fakes.sbx) == [] and f.read_text() == before
+
+
+def test_an_entry_keyed_for_this_owner_declaring_another_is_refused_first(og, gw, home, registry, fern):
+    registry({"acme/fern": {"owner": "globex"}})
+    code, out, err = og("mcp", "add", "db-shop", "--url", URL, "--repo", str(fern), stdin="")
+    assert code == 1 and "declares owner globex" in out + err
+    assert not [c for c in gw().calls if c[:2] == ["mcp", "add"]]
+
+
+def test_a_registration_that_fails_puts_nothing_on_the_list(og, gw, home, fern):
+    s = gw(fail=[f"mcp add db-shop --url {URL}"])
+    before = (home / ".config/ogun/registry.json").read_text()
+    code = og("mcp", "add", "db-shop", "--url", URL, "--repo", str(fern), stdin="")[0]
+    assert code == 1 and (home / ".config/ogun/registry.json").read_text() == before
+    assert not [c for c in s.calls if c[:2] == ["mcp", "load"]]
+
+
+@pytest.mark.parametrize("args", [["add"], ["add", "db-shop", "--url"], ["add", "db-shop", "--repo"],
+                                  ["add", "db-shop", "--port", "1"], ["add", "db-shop", "db-cub"],
+                                  ["add", "db-shop", "--all", "--repo", "x"], ["add", "db-shop", "--all", "--all"]])
+def test_add_with_a_missing_or_unknown_argument_is_a_usage_error_that_calls_nothing(og, gw, fakes, args):
+    code, _, err = og("mcp", *args)
+    assert code == 1 and err.startswith("usage: og mcp ") and acts(fakes.sbx) == []
+
+
+# ── og mcp add --all: every sandbox, on the Macs of this profile ──
+
+def _top(home) -> list:
+    return json.loads((home / ".config/ogun/registry.json").read_text())["mcp"]
+
+
+def test_all_puts_it_on_the_top_level_list_for_this_profile_and_loads_it_into_every_running_sandbox(og, gw, home, fakes):
+    code, _, err = og("mcp", "add", "db-shop", "--url", URL, "--all", stdin="")
+    assert code == 0, err
+    assert _top(home) == ["notes", {"name": "db-shop", "profiles": ["home"]}]
+    assert [c for c in acts(fakes.sbx) if c[:2] == ["mcp", "load"]] == [
+        ["mcp", "load", "db-shop", "--sandbox", "fern"], ["mcp", "load", "db-shop", "--sandbox", "cub"]]
+    assert "registry: every sandbox under profile home gets mcp db-shop" in changes_log(home)
+
+
+def test_all_adds_this_profile_to_a_server_another_profile_already_has(og, gw, home, registry, fakes):
+    registry(_repos(home), mcp=["notes", {"name": "db-old", "profiles": ["work"]}])
+    assert og("mcp", "add", "db-old", "--all", stdin="")[0] == 0
+    assert _top(home) == ["notes", {"name": "db-old", "profiles": ["work", "home"]}]
+
+
+@pytest.mark.parametrize("top", [["notes", "db-old"], ["notes", {"name": "db-old", "profiles": ["home"]}]])
+def test_all_for_a_server_every_sandbox_here_already_gets_changes_nothing(og, gw, home, registry, fakes, top):
+    registry(_repos(home), mcp=top)
+    before = (home / ".config/ogun/registry.json").read_text()
+    code, out, _ = og("mcp", "add", "db-old", "--all", stdin="")
+    assert code == 0 and "already" in out
+    assert (home / ".config/ogun/registry.json").read_text() == before and acts(fakes.sbx) == []
+
+
+def test_all_on_a_mac_with_no_profile_gives_it_to_every_sandbox_on_every_mac(og, gw, home):
+    use_profile(home, None)
+    assert og("mcp", "add", "db-old", "--all", stdin="")[0] == 0
+    assert _top(home) == ["notes", "db-old"]
+
+
+def test_all_needs_no_repo_here(og, gw, home, fakes, monkeypatch):
+    monkeypatch.chdir(home)   # no git repo, and git is never asked
+    assert og("mcp", "add", "db-old", "--all", stdin="")[0] == 0
+    assert not [c for c in fakes.git.calls if "rev-parse" in c]
