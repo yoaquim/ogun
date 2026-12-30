@@ -195,6 +195,16 @@ def test_a_failed_login_reloads_nothing_and_fails_the_command(og, gw):
     assert ["mcp", "auth", "db-fern"] in s.calls and not [c for c in s.calls if c[:2] == ["mcp", "load"]]
 
 
+def test_ctrl_c_at_the_login_is_sbxs_to_handle_then_one_that_didnt_finish(og, gw, home, ctrl_c_at):
+    s = gw()
+    cleaned = ctrl_c_at("mcp auth db-fern")
+    code, out, err = og("mcp", "auth", "db-fern")
+    assert cleaned.exists()
+    assert code == 1
+    assert (out + err).strip() == "og mcp: the login to db-fern didn't finish; to try again, run:\nog mcp auth db-fern"
+    assert not [c for c in s.calls if c[:2] == ["mcp", "load"]] and changes_log(home) == ""
+
+
 def test_a_login_that_works_is_one_done_line_naming_where_it_was_reloaded_and_is_on_the_record(og, gw, home):
     _, out, err = og("mcp", "auth", "db-fern")
     assert (out + err).strip() == "✓ logged in to db-fern  reloaded into fern"

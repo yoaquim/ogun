@@ -3,8 +3,6 @@ sbx keeps the terminal, so its own prompts (a browser, a device code) show as it
 prints them; og adds its done or failed line and records the change. Only the
 plain forms: anything else sbx login takes stays `sbx login`."""
 
-import sys
-
 from ogun.core import boxes, log, sbx
 
 LOGIN_HELP = dict(
@@ -34,14 +32,11 @@ def _run(cmd: str, args: list[str]) -> int:
     if args:
         (login_usage if cmd == "login" else logout_usage)(f"og {cmd} takes no arguments; for sbx's own, run: sbx {cmd} …")
         return 1
-    try:
+    with sbx.foreground():   # ^C at sbx's prompt (the browser, a code): sbx's, then one that didn't finish
         rc = sbx.run(cmd, show=True).returncode
-    except KeyboardInterrupt:   # ^C at sbx's prompt (the browser, a code): one that didn't finish
-        print(file=sys.stderr)
-        rc = 130
     if rc != 0:
         log.err(f"og {cmd}: sbx {cmd} didn't finish (above); to try again, run:", fix=log.cmd(f"og {cmd}"))
-        return 130 if rc == 130 else 1
+        return 1
     log.ok(_DONE[cmd])
     log.record(_DONE[cmd])
     return 0

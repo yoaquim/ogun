@@ -150,8 +150,9 @@ def load_into(server: str, sb: str) -> bool:
 
 
 def login(server: str) -> bool:
-    # sbx's own browser login, at this terminal
-    return sbx.run("mcp", "auth", server, show=True).returncode == 0
+    # sbx's own browser login, at this terminal: a ^C there is sbx's, and a login that didn't finish
+    with sbx.foreground():
+        return sbx.run("mcp", "auth", server, show=True).returncode == 0
 
 
 def refresh(sb: str, d: str) -> int:
