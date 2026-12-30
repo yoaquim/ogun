@@ -105,7 +105,7 @@ read the same table the code's own usage errors use, so they can't drift apart.
 | `ogun token [<owner>] [<days>]` | mint or rotate an owner's GitHub token: GitHub's form pre-filled, saved in 1Password, its expiry recorded ([Secrets](secrets.md#minting-and-rotating-og-token)) |
 | `ogun skills` | mirror the skills folder (`skills_dir`) into sbx's shared skills store, which every sandbox mounts, and lock it read-only |
 | `ogun project ls [--json]` · `ogun project add [<repo>] [--write]` | the repo registry: what mounts into this repo's sandboxes |
-| `ogun mcp [ls [--json]]` · `ogun mcp auth <server> \| --all` · `ogun mcp load <name>` | gateway MCP servers: login status and who gets each; log in again (then reloaded into the running sandboxes that use it); reload one sandbox's servers ([MCP gateway](appendix/mcp-gateway.md#logging-in-again)) |
+| `ogun mcp [ls [--json]]` · `ogun mcp add <server> [--url <url>] [--repo <folder> \| --all]` · `ogun mcp auth <server> \| --all` · `ogun mcp load <name>` | gateway MCP servers: login status and who gets each; register one and give it to a repo, or to every sandbox ([Adding a server](appendix/mcp-gateway.md#adding-a-server)); log in again (then reloaded into the running sandboxes that use it); reload one sandbox's servers ([MCP gateway](appendix/mcp-gateway.md#logging-in-again)) |
 | `ogun template [<name> \| ls [--json] \| rm <name>]` | build sandbox templates, list them, or remove one's image |
 | `ogun style` | draw every pattern og's output uses: steps, notes, warnings, errors, a callout, a summary, a usage box ([style](appendix/ogun-style.md)) |
 | `ogun help [<command>]` | this list, or one command's usage |

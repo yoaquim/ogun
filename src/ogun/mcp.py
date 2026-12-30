@@ -12,21 +12,25 @@ import sys
 from ogun.core import boxes, config, log, paths, sbx
 from ogun.sandbox import sandboxes
 
-MCP_USAGE = "[ls [--json] | auth <server> | auth --all | load <name>]"
+MCP_USAGE = "[ls [--json] | add <server> [--url <url>] [--repo <folder> | --all] | auth <server> | auth --all | load <name>]"
 MCP_HELP = dict(
     about="MCP servers for your sandboxes: who's logged in, logging in again, loading them again.",
     forms=[
         ("og mcp [ls] [--json]", "every server: its login status, and who gets it"),
+        ("og mcp add <server> --url <url>", "register it, give it to the repo here, log in, and load it into its running sandboxes"),
+        ("… --repo <folder>", "give it to that repo instead"),
+        ("… --all", "give it to every sandbox on Macs of this profile"),
+        ("og mcp add <server>", "the same for a server already registered: only the grant"),
         ("og mcp auth <server>", "log in again, then load it again into the running sandboxes that use it"),
         ("og mcp auth --all", "the same, for every server in registry.json that has a login"),
         ("og mcp load <name>", "log in what needs it, then reload that sandbox's servers"),
     ],
-    notes=["Every attach does load for its own sandbox. A server is registered once on the Mac: "
-           "sbx mcp add <name> --url <its /mcp url>."],
-    examples=["og mcp", "og mcp auth db-acme", "og mcp load cub"],
+    notes=["Every attach does load for its own sandbox. A server is registered once on the Mac "
+           "(og mcp add), and given to sandboxes by the registry's lists."],
+    examples=["og mcp", "og mcp add db-acme --url https://mcp.db.example.com/acme", "og mcp auth db-acme", "og mcp load cub"],
 )
 
-_NAME = re.compile(r"[A-Za-z0-9._-]+")
+NAME = re.compile(r"[A-Za-z0-9._-]+")
 
 
 def usage(problem: str = "", err: bool = True) -> None:
@@ -72,7 +76,7 @@ def servers(d: str, quiet: bool = False) -> list[str]:
             names += list(entry["mcp"])
     out: list[str] = []
     for m in names:
-        if not (isinstance(m, str) and _NAME.fullmatch(m)):
+        if not (isinstance(m, str) and NAME.fullmatch(m)):
             say(f"  ! mcp: '{m}' isn't a server name (letters, digits, . _ - only), so it's skipped", err=True)
         elif m not in out:
             out.append(m)
@@ -88,7 +92,7 @@ def registry() -> dict[str, list[str]]:
     users: dict[str, set[str]] = {}
 
     def add(s, u):
-        if isinstance(s, str) and _NAME.fullmatch(s):
+        if isinstance(s, str) and NAME.fullmatch(s):
             users.setdefault(s, set()).add(u)
     for g in doc.get("mcp") or []:
         if not isinstance(g, dict):
@@ -128,16 +132,24 @@ def auth_status() -> dict[str, str] | None:
     out = {}
     for x in d if isinstance(d, list) else []:
         n = x.get("server_name") if isinstance(x, dict) else None
-        if isinstance(n, str) and _NAME.fullmatch(n):
+        if isinstance(n, str) and NAME.fullmatch(n):
             out[n] = re.sub(r"[^A-Za-z0-9._-]", "?", str(x.get("status") or "unknown"))
     return out
 
 
-def _load(server: str, sb: str) -> bool:
+def registered() -> list[str] | None:
+    """Every server registered with the gateway on this Mac; None when sbx can't say."""
+    p = sbx.run("mcp", "ls", wait="reading the MCP registrations")
+    if p.returncode != 0:
+        return None
+    return [f[0] for f in (line.split() for line in p.stdout.splitlines()[1:]) if f]
+
+
+def load_into(server: str, sb: str) -> bool:
     return sbx.run("mcp", "load", server, "--sandbox", sb, wait=f"loading {server} into {sb}").returncode == 0
 
 
-def _login(server: str) -> bool:
+def login(server: str) -> bool:
     # sbx's own browser login, at this terminal
     return sbx.run("mcp", "auth", server, show=True).returncode == 0
 
@@ -161,12 +173,12 @@ def refresh(sb: str, d: str) -> int:
         if s and s != "authorized":
             if sys.stdin.isatty():
                 _say(f"    {m}: {s} — logging in again (browser)")
-                if not _login(m):
+                if not login(m):
                     _say(f"    ! the login to {m} didn't finish; to try again, run: og mcp auth {m}")
                     rc = 1
             else:
                 _say(f"    ! {m}: {s} — log in: og mcp auth {m}")
-        if _load(m, sb):
+        if load_into(m, sb):
             _say(f"    loaded {m}")
         else:
             _say(f"    ! couldn't load {m}; to see why, run: og mcp")
@@ -174,19 +186,20 @@ def refresh(sb: str, d: str) -> int:
     return rc
 
 
-def reload_users(server: str) -> tuple[list[str], list[str]] | None:
-    """Load it again into every running sandbox whose servers include it, after
-    a new login: the sandboxes it was loaded into, and those it couldn't be;
-    None when sbx couldn't list its sandboxes. _auth says which."""
+def reload_users(server: str, where: str | None = None) -> tuple[list[str], list[str]] | None:
+    """Load it again into every running sandbox whose servers include it (where:
+    only those working in that folder), after a new login or grant: the
+    sandboxes it was loaded into, and those it couldn't be; None when sbx
+    couldn't list its sandboxes. The caller says which."""
     sbs = sandboxes.listed()
     if sbs is None:
         return None
     done, failed = [], []
     for n in sbs.running():
         ws = sbx.workspace(n, sbs.text)
-        if not ws or server not in servers(ws, quiet=True):
+        if not ws or (where and paths.real(ws) != where) or server not in servers(ws, quiet=True):
             continue
-        (done if _load(server, n) else failed).append(n)
+        (done if load_into(server, n) else failed).append(n)
     return done, failed
 
 
@@ -199,6 +212,9 @@ def mcp(argv: list[str]) -> int:
             usage("og mcp ls takes only --json")
             return 1
         return _ls(bool(rest))
+    if sub == "add":
+        from ogun import mcp_add  # it builds on this module
+        return mcp_add.add(rest)
     if sub == "auth":
         if len(rest) != 1 or not rest[0]:
             usage("og mcp auth takes one server, or --all")
@@ -220,14 +236,13 @@ def _ls(as_json: bool) -> int:
     if st is None:
         log.err("og mcp: sbx couldn't say which servers are logged in")
         return 1
-    p = sbx.run("mcp", "ls", wait="reading the MCP registrations")
-    if p.returncode != 0:
+    known = registered()
+    if known is None:
         log.err("og mcp: sbx couldn't list its MCP servers")
         return 1
-    known = [f[0] for f in (line.split() for line in p.stdout.splitlines()[1:]) if f]
     # registry servers first, then ones sbx has that no repo names: its OAuth
     # logins and its registrations (header-secret, local)
-    order = list(reg) + [m for m in dict.fromkeys([*st, *known]) if m not in reg and _NAME.fullmatch(m)]
+    order = list(reg) + [m for m in dict.fromkeys([*st, *known]) if m not in reg and NAME.fullmatch(m)]
     rows = []
     for m in order:
         s = st.get(m) or ("registered" if m in known else "not-registered")
@@ -276,7 +291,7 @@ def _auth(which: str) -> int:
     for m in pick:
         if len(pick) > 1:   # a step a server, so each one's lines sit under its name
             log.step(f"{m}: logging in (browser)")
-        if not _login(m):
+        if not login(m):
             log.err(f"og mcp: the login to {m} didn't finish; to try again, run:", fix=log.cmd(f"og mcp auth {m}"))
             rc = 1
             continue

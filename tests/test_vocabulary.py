@@ -20,7 +20,7 @@ VOCABULARY = frozenset({
     "claude", "cloud", "com", "committed", "common", "corp", "cub", "custom", "db", "customvault", "demo", "den", "denied",
     "desk", "deskx", "dev", "dl", "docs", "early", "ef", "env", "escapee", "evil", "example", "exrepo",
     "extra", "failproj", "fern", "files", "foo", "fork", "from", "fromenv", "fromfile", "g", "get", "git",
-    "github", "gitlab", "globex", "h", "has", "helper", "here", "hidden", "home", "hooli", "i", "ignored", "io",
+    "github", "gitlab", "globex", "h", "has", "helper", "here", "hidden", "home", "hooli", "i", "idle", "ignored", "io",
     "initech", "it", "item", "keep", "kept", "key", "keys", "kit", "l", "labs", "hmoe", "late", "legacy", "pages", "link",
     "long", "lookalike", "mailer", "mcp", "me", "mirror", "name", "new", "newproj", "newrepo", "nope", "noproj",
     "nosuchrecipe", "notes", "notgithub", "nothing", "octocat", "oddball", "office", "ok", "old", "only", "open", "orders", "org", "other",
