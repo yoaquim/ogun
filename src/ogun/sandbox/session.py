@@ -3,7 +3,6 @@
 it. `og attach <name>` runs here, and the bare `og` (bare.py) calls the same
 steps through session()."""
 
-import signal
 from pathlib import Path
 
 from ogun import mcp
@@ -151,19 +150,6 @@ def guard(cmd: str) -> bool:
     return False
 
 
-class _keep_session:
-    """While the session runs, a Ctrl-C reaching og itself (the terminal sends
-    it to the whole group) doesn't end og and take the session with it. A
-    handler, not SIG_IGN: a handler resets to the default in the child."""
-
-    def __enter__(self):
-        self.old = signal.signal(signal.SIGINT, lambda *_: None)
-
-    def __exit__(self, *exc):
-        signal.signal(signal.SIGINT, self.old)
-        return False
-
-
 def start(sb: str, ws: str, cmd: str) -> int:
     """The session: clappa in the workspace where OpenAPPA protects the sandbox
     (checked first, or no session), plain claude everywhere else. Its exit
@@ -171,11 +157,11 @@ def start(sb: str, ws: str, cmd: str) -> int:
     if sb in sandboxes.protected():
         if not appa.ensure(sb, ws, cmd):
             return 1
-        with _keep_session():
+        with sbx.foreground():
             rc = sbx.run("exec", "-it", sb, "bash", "-lc", 'cd "$1" 2>/dev/null; exec "$HOME/.local/bin/clappa"', "_", ws,
                          show=True).returncode
     else:
-        with _keep_session():
+        with sbx.foreground():
             rc = sbx.run("run", "--name", sb, "claude", show=True).returncode
     return rc
 

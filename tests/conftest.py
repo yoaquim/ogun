@@ -6,6 +6,7 @@ import io
 import json
 import os
 import shutil
+import signal
 import stat
 import sys
 from pathlib import Path
@@ -235,6 +236,36 @@ def stand_in(tmp_path, monkeypatch):
         return f
 
     return put
+
+
+class TookCtrlC(Exception):
+    """og ended on a Ctrl-C that was sbx's to handle."""
+
+
+@pytest.fixture
+def ctrl_c_at(fakes, stand_in, tmp_path):
+    """ctrl_c_at("mcp auth"): a Ctrl-C at the sbx call starting with those words,
+    as a terminal sends it to its whole group: og gets the signal, and sbx takes
+    a moment to clean up (longer than Python waits before killing a child), then
+    exits with code (1, as a sign-in it stopped). Every other call is the fake's. Returns the file sbx's clean-up
+    writes. A Ctrl-C og doesn't leave to sbx fails the test (TookCtrlC), rather
+    than a KeyboardInterrupt ending the test run."""
+    cleaned = tmp_path / "sbx-cleaned-up"
+
+    def took(*_):
+        raise TookCtrlC("og took the Ctrl-C, and sbx was killed before its clean-up")
+
+    old = signal.signal(signal.SIGINT, took)
+
+    def put(words: str, code: int = 1) -> Path:
+        stand_in("sbx", f'case "$*" in "{words}"*) kill -INT "$PPID"; sleep 0.6; : > "{cleaned}"; exit {code};; esac\n'
+                        f'exec "{tmp_path}/fake-bin/sbx" "$@"')
+        return cleaned
+
+    try:
+        yield put
+    finally:
+        signal.signal(signal.SIGINT, old)
 
 
 @pytest.fixture

@@ -2,6 +2,7 @@
 the command, how it ended and how long it took, and at `-vv` what it printed."""
 
 import shlex
+import signal
 import subprocess
 import time
 
@@ -15,6 +16,26 @@ def _short(arg: str) -> str:
 
 
 HIDDEN = "<the value, not shown>"
+
+
+class foreground:
+    """While sbx has the terminal (a session, its own sign-in), a Ctrl-C there
+    is sbx's: the terminal sends it to the whole group, og included, and og
+    neither ends on it nor takes sbx down mid-cleanup; it reads how sbx exited.
+    interrupted: whether a Ctrl-C came, so a caller with more to ask can stop.
+    A handler, not SIG_IGN: a handler resets to the default in the child."""
+
+    def __enter__(self):
+        self.interrupted = False
+        self.old = signal.signal(signal.SIGINT, self._took)
+        return self
+
+    def _took(self, *_):
+        self.interrupted = True
+
+    def __exit__(self, *exc):
+        signal.signal(signal.SIGINT, self.old)
+        return False
 
 
 def redact(text: str, hide: str) -> str:

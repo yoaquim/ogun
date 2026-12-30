@@ -149,9 +149,13 @@ def load_into(server: str, sb: str) -> bool:
     return sbx.run("mcp", "load", server, "--sandbox", sb, wait=f"loading {server} into {sb}").returncode == 0
 
 
-def login(server: str) -> bool:
-    # sbx's own browser login, at this terminal
-    return sbx.run("mcp", "auth", server, show=True).returncode == 0
+def login(server: str) -> bool | None:
+    """sbx's own browser login, at this terminal: True when it worked, by sbx's
+    exit (a Ctrl-C is sbx's to handle, and it may still finish). None when it
+    didn't and a Ctrl-C came, so a caller with more logins to go asks for no more."""
+    with sbx.foreground() as fg:
+        ok = sbx.run("mcp", "auth", server, show=True).returncode == 0
+    return None if fg.interrupted and not ok else ok
 
 
 def refresh(sb: str, d: str) -> int:
@@ -168,14 +172,17 @@ def refresh(sb: str, d: str) -> int:
     if st is None:   # the loads still run, but the login check didn't happen: say so
         _say("    ! couldn't check the MCP logins (og mcp shows them)")
         st, rc = {}, 1
+    asking = sys.stdin.isatty()   # until a Ctrl-C at a login: the loads still run, without another browser
     for m in names:
         s = st.get(m, "")
         if s and s != "authorized":
-            if sys.stdin.isatty():
+            if asking:
                 _say(f"    {m}: {s} — logging in again (browser)")
-                if not login(m):
+                ok = login(m)
+                if not ok:
                     _say(f"    ! the login to {m} didn't finish; to try again, run: og mcp auth {m}")
                     rc = 1
+                    asking = ok is not None
             else:
                 _say(f"    ! {m}: {s} — log in: og mcp auth {m}")
         if load_into(m, sb):
@@ -291,9 +298,12 @@ def _auth(which: str) -> int:
     for m in pick:
         if len(pick) > 1:   # a step a server, so each one's lines sit under its name
             log.step(f"{m}: logging in (browser)")
-        if not login(m):
+        ok = login(m)
+        if not ok:
             log.err(f"og mcp: the login to {m} didn't finish; to try again, run:", fix=log.cmd(f"og mcp auth {m}"))
             rc = 1
+            if ok is None:   # a Ctrl-C: no next browser
+                break
             continue
         users = reload_users(m)
         if users is None:   # logged in all the same: that much is done, and recorded
