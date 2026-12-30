@@ -224,6 +224,15 @@ def test_a_login_that_didnt_finish_is_ogs_error_the_retry_on_its_own_line_nothin
     assert changes_log(home) == ""
 
 
+def test_auth_all_stops_at_a_ctrl_c_with_no_next_login(og, gw, ctrl_c_at):
+    s = gw()
+    ctrl_c_at("mcp auth db-cub")
+    code, out, err = og("mcp", "auth", "--all")
+    assert code == 1
+    assert "the login to db-cub didn't finish" in out + err
+    assert ["mcp", "auth", "db-fern"] not in s.calls and not [c for c in s.calls if c[:2] == ["mcp", "load"]]
+
+
 def test_auth_all_heads_each_server_with_a_step(og, gw):
     _, out, err = og("mcp", "auth", "--all")
     assert re.search(r"→ db-cub: logging in \(browser\).*→ db-fern: logging in \(browser\)", out + err, re.S)
@@ -251,6 +260,20 @@ def test_at_a_terminal_it_is_logged_in_again_before_the_reload(og, gw, monkeypat
     og("mcp", "load", "cub")
     assert [c for c in acts(s) if "db-cub" in c] == [["mcp", "auth", "db-cub"],
                                                           ["mcp", "load", "db-cub", "--sandbox", "cub"]]
+
+
+def test_a_ctrl_c_at_one_login_asks_for_no_more_but_still_loads_each(og, gw, registry, monkeypatch, ctrl_c_at):
+    s = gw(status=[{"server_name": "db-cub", "status": "needs-refresh"},
+                   {"server_name": "db-fern", "status": "needs-refresh"}])
+    registry({"cub": {"owner": "acme", "mcp": ["db-cub", "db-fern"]}}, mcp=["notes"])
+    _, tty = os.openpty()
+    monkeypatch.setattr(sys, "stdin", os.fdopen(tty))
+    ctrl_c_at("mcp auth db-cub")
+    code, out, _ = og("mcp", "load", "cub")
+    assert code == 1
+    assert "the login to db-cub didn't finish" in out and "db-fern: needs-refresh — log in: og mcp auth db-fern" in out
+    assert ["mcp", "auth", "db-fern"] not in s.calls
+    assert ["mcp", "load", "db-cub", "--sandbox", "cub"] in s.calls and ["mcp", "load", "db-fern", "--sandbox", "cub"] in s.calls
 
 
 def test_a_load_that_fails_says_how_to_retry_and_fails_the_command(og, gw):

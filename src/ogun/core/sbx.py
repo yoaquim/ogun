@@ -22,10 +22,16 @@ class foreground:
     """While sbx has the terminal (a session, its own sign-in), a Ctrl-C there
     is sbx's: the terminal sends it to the whole group, og included, and og
     neither ends on it nor takes sbx down mid-cleanup; it reads how sbx exited.
+    interrupted: whether a Ctrl-C came, so a caller with more to ask can stop.
     A handler, not SIG_IGN: a handler resets to the default in the child."""
 
     def __enter__(self):
-        self.old = signal.signal(signal.SIGINT, lambda *_: None)
+        self.interrupted = False
+        self.old = signal.signal(signal.SIGINT, self._took)
+        return self
+
+    def _took(self, *_):
+        self.interrupted = True
 
     def __exit__(self, *exc):
         signal.signal(signal.SIGINT, self.old)
