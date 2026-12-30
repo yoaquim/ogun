@@ -150,12 +150,12 @@ def load_into(server: str, sb: str) -> bool:
 
 
 def login(server: str) -> bool | None:
-    """sbx's own browser login, at this terminal: True when it worked. None when
-    a Ctrl-C stopped it (sbx's to handle), so a caller with more logins to go
-    asks for no more."""
+    """sbx's own browser login, at this terminal: True when it worked, by sbx's
+    exit (a Ctrl-C is sbx's to handle, and it may still finish). None when it
+    didn't and a Ctrl-C came, so a caller with more logins to go asks for no more."""
     with sbx.foreground() as fg:
         ok = sbx.run("mcp", "auth", server, show=True).returncode == 0
-    return None if fg.interrupted else ok
+    return None if fg.interrupted and not ok else ok
 
 
 def refresh(sb: str, d: str) -> int:

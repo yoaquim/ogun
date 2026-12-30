@@ -247,7 +247,7 @@ def ctrl_c_at(fakes, stand_in, tmp_path):
     """ctrl_c_at("mcp auth"): a Ctrl-C at the sbx call starting with those words,
     as a terminal sends it to its whole group: og gets the signal, and sbx takes
     a moment to clean up (longer than Python waits before killing a child), then
-    exits 1. Every other call is the fake's. Returns the file sbx's clean-up
+    exits with code (1, as a sign-in it stopped). Every other call is the fake's. Returns the file sbx's clean-up
     writes. A Ctrl-C og doesn't leave to sbx fails the test (TookCtrlC), rather
     than a KeyboardInterrupt ending the test run."""
     cleaned = tmp_path / "sbx-cleaned-up"
@@ -257,8 +257,8 @@ def ctrl_c_at(fakes, stand_in, tmp_path):
 
     old = signal.signal(signal.SIGINT, took)
 
-    def put(words: str) -> Path:
-        stand_in("sbx", f'case "$*" in "{words}"*) kill -INT "$PPID"; sleep 0.6; : > "{cleaned}"; exit 1;; esac\n'
+    def put(words: str, code: int = 1) -> Path:
+        stand_in("sbx", f'case "$*" in "{words}"*) kill -INT "$PPID"; sleep 0.6; : > "{cleaned}"; exit {code};; esac\n'
                         f'exec "{tmp_path}/fake-bin/sbx" "$@"')
         return cleaned
 

@@ -224,6 +224,14 @@ def test_a_login_that_didnt_finish_is_ogs_error_the_retry_on_its_own_line_nothin
     assert changes_log(home) == ""
 
 
+def test_a_login_sbx_finished_despite_a_ctrl_c_is_a_login_that_worked(og, gw, ctrl_c_at):
+    s = gw()
+    ctrl_c_at("mcp auth db-fern", code=0)
+    code, out, err = og("mcp", "auth", "db-fern")
+    assert code == 0
+    assert "✓ logged in to db-fern" in out + err and ["mcp", "load", "db-fern", "--sandbox", "fern"] in s.calls
+
+
 def test_auth_all_stops_at_a_ctrl_c_with_no_next_login(og, gw, ctrl_c_at):
     s = gw()
     ctrl_c_at("mcp auth db-cub")
