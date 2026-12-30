@@ -20,6 +20,10 @@ COMMANDS = {
                 "publish a sandbox's ports on this Mac's loopback, list them, or unpublish one"),
     'doctor': ('',
                  "how this Mac's sbx and og stand: sbx's own checks, then og's; only reads"),
+    'login': ('',
+                "sign this Mac's sbx in to Docker: sbx's own sign-in, its prompts as they are"),
+    'logout': ('',
+                 "sign this Mac's sbx out of Docker"),
     'stop': ('<name>... | --all',
                'stop sandboxes without removing them; attaching starts them again'),
     'ssh': ('<name>',
@@ -93,7 +97,7 @@ GROUPS = [("sandboxes", ["ls", "attach", "sh", "ssh", "stop", "ports", "rm"]),
           ("network", ["net", "allow", "policy"]),
           ("files", ["give", "take", "ship", "scan", "tidy"]),
           ("secrets", ["pass", "token"]),
-          ("setup", ["project", "mcp", "template", "skills", "doctor", "style", "log", "help"])]
+          ("setup", ["login", "logout", "project", "mcp", "template", "skills", "doctor", "style", "log", "help"])]
 
 
 def page() -> None:

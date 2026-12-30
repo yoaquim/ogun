@@ -90,6 +90,8 @@ read the same table the code's own usage errors use, so they can't drift apart.
 | `ogun stop <name>…` \| `--all` | stop sandboxes without removing them; attaching starts them again |
 | `ogun ports <name> [[<mac port>:]<port>… \| --rm <port>…]` | a sandbox's published ports: list, publish on this Mac's loopback, unpublish |
 | `ogun doctor` | how this Mac's sbx and og stand: sbx's own checks, then og's; only reads, each fix printed |
+| `ogun login` | sign this Mac's sbx in to Docker: sbx's own sign-in at this terminal (a browser, or a code to type), then og's done line. A create refuses while signed out and names `ogun login` |
+| `ogun logout` | sign this Mac's sbx out of Docker: sbx's own sign-out, then og's done line |
 | `ogun ssh <name>` | ssh in (once: `sbx setup ssh`); `<name>.sbx` also mounts over SFTP |
 | `ogun rm <name> [--force \| --if-clean]` | remove a sandbox and its folder in the exchange; `--if-clean`: only when no unpushed work, uncommitted file, live Claude session or open terminal would be lost |
 | `ogun allow <name> <domain>…` · `--all <domain>…` | allow egress to these domains for one sandbox (`--all`: every sandbox); `github.com/<owner>/<repo>`: a push to that repo ([Network](network.md#pushes-to-github)); `--read-only`: reading only |

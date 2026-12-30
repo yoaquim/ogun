@@ -16,7 +16,7 @@ from ogun import help, mcp, ship
 from ogun.core import boxes, changes, config, log, paths, registry, settings
 from ogun.exchange import folders, give, scan, take, tidy
 from ogun.net import allow, netcmd, policy
-from ogun.sandbox import create, health, remove, sandboxes, session, template
+from ogun.sandbox import create, health, login, remove, sandboxes, session, template
 from ogun.secrets import bare, secret, token
 
 # only og internal goes through typer: what the shell's completion calls into, so
@@ -28,9 +28,9 @@ app.add_typer(internal, name="internal")
 
 # each command's format (docs/appendix/ogun-style.md#two-formats): classic, og's
 # lines; table, one box of rows. A test holds the guide to this list.
-FORMAT = {"help": "classic", "ssh": "classic", "attach": "classic", "mcp": "table", "mcp auth": "classic", "mcp load": "classic", "give": "classic", "ship": "classic", "ports <name>": "table", "ports": "classic", "doctor": "classic", "pass <name>": "classic", "pass": "classic", "token": "classic", "sh": "classic", "stop": "classic", "template ls": "table", "template rm": "classic", "template": "classic", "tidy": "classic", "take <name>": "table", "take": "classic", "scan": "classic", "net <name>": "table", "net <name> --log": "table", "net <name> <domain> --check": "table", "net": "classic", "allow": "classic", "policy": "classic", "rm": "classic", "log": "classic", "project": "classic",
+FORMAT = {"help": "classic", "ssh": "classic", "attach": "classic", "mcp": "table", "mcp auth": "classic", "mcp load": "classic", "give": "classic", "ship": "classic", "ports <name>": "table", "ports": "classic", "doctor": "classic", "login": "classic", "logout": "classic", "pass <name>": "classic", "pass": "classic", "token": "classic", "sh": "classic", "stop": "classic", "template ls": "table", "template rm": "classic", "template": "classic", "tidy": "classic", "take <name>": "table", "take": "classic", "scan": "classic", "net <name>": "table", "net <name> --log": "table", "net <name> <domain> --check": "table", "net": "classic", "allow": "classic", "policy": "classic", "rm": "classic", "log": "classic", "project": "classic",
           "style": "classic", "skills": "classic", "ls": "table"}
-PORTED = {"help", "ssh", "attach", "project", "mcp", "give", "ship", "ports", "doctor", "pass", "token", "sh", "stop", "template", "tidy", "take", "scan", "net", "allow", "policy", "internal", "style", "skills", "ls", "rm", "log"}
+PORTED = {"help", "login", "logout", "ssh", "attach", "project", "mcp", "give", "ship", "ports", "doctor", "pass", "token", "sh", "stop", "template", "tidy", "take", "scan", "net", "allow", "policy", "internal", "style", "skills", "ls", "rm", "log"}
 _RAW = {"allow_extra_args": True, "ignore_unknown_options": True}
 
 
@@ -176,10 +176,10 @@ def _verbosity(args: list[str], anywhere: bool) -> list[str]:
 
 # each command here reads its own arguments, exactly as given: Click would eat a
 # `--`, and `og allow -- cub x` must be refused, not read as `cub x`
-_RAW_CMDS = {"help": help.help_, "ssh": help.ssh, "attach": session.attach, "project": project, "style": style, "skills": skills, "mcp": mcp.mcp, "give": give.give, "ship": ship.ship, "ports": health.ports, "doctor": health.doctor, "pass": secret.pass_, "token": token.token, "sh": sandboxes.sh, "stop": sandboxes.stop, "template": template.template, "tidy": tidy.tidy, "scan": scan.scan_cmd, "take": take.take, "net": netcmd.net, "allow": allow.allow, "policy": policy.policy, "ls": sandboxes.ls, "rm": remove.rm,
+_RAW_CMDS = {"help": help.help_, "ssh": help.ssh, "attach": session.attach, "project": project, "style": style, "skills": skills, "mcp": mcp.mcp, "give": give.give, "ship": ship.ship, "ports": health.ports, "doctor": health.doctor, "login": login.login, "logout": login.logout, "pass": secret.pass_, "token": token.token, "sh": sandboxes.sh, "stop": sandboxes.stop, "template": template.template, "tidy": tidy.tidy, "scan": scan.scan_cmd, "take": take.take, "net": netcmd.net, "allow": allow.allow, "policy": policy.policy, "ls": sandboxes.ls, "rm": remove.rm,
              "log": changes.show}
 # the raw commands that draw their own help box
-_USAGE = {"help": help.help_usage, "ssh": help.ssh_usage, "attach": session.attach_usage, "project": registry.usage, "style": style_usage, "skills": skills_usage, "doctor": health.doctor_usage, "policy": policy.policy_usage, "ls": sandboxes.ls_usage, "mcp": mcp.usage, "give": give.give_usage, "ship": ship.usage, "ports": health.ports_usage, "pass": secret.usage, "token": token.usage, "sh": sandboxes.sh_usage, "stop": sandboxes.stop_usage, "template": template.usage, "take": take.take_usage, "tidy": tidy.tidy_usage, "scan": scan.scan_usage, "net": allow.net_usage, "allow": allow.allow_usage, "rm": remove.rm_usage, "log": changes.usage}
+_USAGE = {"help": help.help_usage, "ssh": help.ssh_usage, "attach": session.attach_usage, "project": registry.usage, "style": style_usage, "skills": skills_usage, "doctor": health.doctor_usage, "login": login.login_usage, "logout": login.logout_usage, "policy": policy.policy_usage, "ls": sandboxes.ls_usage, "mcp": mcp.usage, "give": give.give_usage, "ship": ship.usage, "ports": health.ports_usage, "pass": secret.usage, "token": token.usage, "sh": sandboxes.sh_usage, "stop": sandboxes.stop_usage, "template": template.usage, "take": take.take_usage, "tidy": tidy.tidy_usage, "scan": scan.scan_usage, "net": allow.net_usage, "allow": allow.allow_usage, "rm": remove.rm_usage, "log": changes.usage}
 
 
 # commands whose arguments after the first are another program's: help and -v
