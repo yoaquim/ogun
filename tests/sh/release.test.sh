@@ -136,7 +136,9 @@ expect_cmd 0 "the GitHub Release is made in origin's repository, named owner/rep
 expect_cmd 1 "…and the command said when it fails names that repository too, never the URL" \
   bash -c 'commit "More" && git -C "$F/work" push -q origin main; GH_RC=1 rel 0.2.0 y; rc=$?; says "-R rel/gh " && ! says "gh.git" || exit 9; exit $rc'
 # the script's own function, on the forms a remote's URL takes
-eval "$(sed -n '/^repo_of() {$/,/^}$/p' "$R")"
+sed -n '/^repo_of() {$/,/^}$/p' "$R" > "$F/repo_of.sh"
+# shellcheck source=/dev/null
+. "$F/repo_of.sh"
 names() { local want="$1" u; shift; for u in "$@"; do [[ "$(repo_of "$u")" == "$want" ]] || { echo "  $u gave '$(repo_of "$u")'"; return 1; }; done; }
 expect_cmd 0 "owner/repo is read from https, ssh and scp-style URLs, with or without .git, a port or a trailing slash" \
   names acme/widgets https://github.com/acme/widgets.git https://github.com/acme/widgets https://github.com/acme/widgets/ \
@@ -146,7 +148,7 @@ expect_cmd 0 "…from an ssh host alias, which names no GitHub host gh would kno
 expect_cmd 0 "…and from a URL carrying a name and a secret, neither of which is kept" \
   names acme/widgets https://someone:secret@github.com/acme/widgets.git
 expect_cmd 0 "a URL with no owner and repo in it gives nothing" \
-  bash -c 'eval "$(sed -n "/^repo_of() {\$/,/^}\$/p" "$R")"; for u in widgets https://github.com/widgets "git@github.com:widgets.git" "https://github.com/ac me/widgets" ""; do
+  bash -c '. "$F/repo_of.sh"; for u in widgets https://github.com/widgets "git@github.com:widgets.git" "https://github.com/ac me/widgets" ""; do
              o=$(repo_of "$u") && exit 1; [[ -z "$o" ]] || exit 1; done'
 expect_cmd 0 "only the tag asked about is pushed, even when git is set to push every tag it can (push.followTags)" \
   bash -c 'w="$F/work"; git -C "$w" config push.followTags true && git -C "$w" tag -a mine -m mine && commit "Again" \
@@ -187,7 +189,7 @@ if [[ -n "$B32" ]]; then
     env REL_SHELL="$B32" bash -c 'rel 0.9.0 y && git -C "$F/work" verify-tag v0.9.0 && commit "Next" && git -C "$F/work" push -q origin main \
       && ! rel 0.9.0 y && rel 0.10.0 y && there v0.10.0 && says "Next"'
   expect_cmd 0 "…and every form of URL reads the same there" \
-    "$B32" -c 'eval "$(sed -n "/^repo_of() {\$/,/^}\$/p" "$R")"
+    "$B32" -c '. "$F/repo_of.sh"
       for u in https://github.com/acme/widgets.git git@github.com:acme/widgets ssh://git@github.com:22/acme/widgets/ work:acme/widgets.git \
                https://someone:secret@github.com/acme/widgets /srv/acme/widgets.git; do [[ "$(repo_of "$u")" == acme/widgets ]] || exit 1; done
       ! repo_of https://github.com/widgets'
