@@ -175,6 +175,11 @@ expect_cmd 0 "…another URL for the same repository is fine: this release and t
   bash -c 'w="$F/work"; git -C "$w" remote set-url --push origin "$F/../rel/gh.git" && rel 0.6.0 y && there v0.6.0 && grep -qF "[-R] [rel/gh]" "$F/gh.log" \
            && commit "And on" && git -C "$w" push -q --no-follow-tags origin main && rel 0.7.0 y && there v0.7.0 && says "since v0.6.0"; rc=$?
            git -C "$w" remote set-url --delete --push origin "$F/../rel/gh.git"; exit $rc'
+expect_cmd 1 "origin with a second push URL to another repository: refused, and the tag reaches neither" \
+  bash -c 'w="$F/work"; rm -f "$F/gh.log"; git -C "$w" remote set-url --push origin "$F/gh.git" && git -C "$w" remote set-url --add --push origin "$F/push.git"
+           rel 0.8.0 y; rc=$?; git -C "$w" remote set-url --delete --push origin "$F/push.git"; git -C "$w" remote set-url --delete --push origin "$F/gh.git"
+           says "rel/push" && ! says "Version" && ! here v0.8.0 && ! there v0.8.0 && no_gh \
+             && ! git -C "$F/push.git" rev-parse -q --verify refs/tags/v0.8.0 >/dev/null || exit 9; exit $rc'
 expect_cmd 1 "a remote whose URL names no owner and repo: refused before anything is asked, the URL not printed" \
   bash -c 'w="$F/work"; git -C "$w" remote set-url origin "https://someone:secret@github.com/widgets"; rel 0.8.0 y; rc=$?
            git -C "$w" remote set-url origin "$F/gh.git"; says "owner/repo" && ! says "secret" && ! says "Version" && ! here v0.8.0 || exit 9; exit $rc'

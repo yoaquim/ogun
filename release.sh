@@ -45,8 +45,11 @@ on=$(git symbolic-ref --quiet --short HEAD) || on="no branch"
 # one repository is released to: what the remote is read from is where the tag goes, and
 # where the GitHub Release is made
 repo=$(repo_of "$(git remote get-url "$remote" 2>/dev/null)") || die "can't tell the owner/repo from $remote's URL"
-to=$(repo_of "$(git remote get-url --push "$remote" 2>/dev/null)") || die "can't tell the owner/repo from $remote's push URL"
-[[ "$repo" == "$to" ]] || die "$remote fetches from $repo and pushes to $to: a release needs both to be one repository"
+# every URL a push goes to, since a remote may have several and git pushes to them all
+while read -r url; do
+    to=$(repo_of "$url") || die "can't tell the owner/repo from one of $remote's push URLs"
+    [[ "$repo" == "$to" ]] || die "$remote fetches from $repo and pushes to $to: a release needs both to be one repository"
+done < <(git remote get-url --push --all "$remote" 2>/dev/null)
 
 # the remote is asked directly, so nothing here trusts a remembered copy of it; its tags
 # come too, so a release made on another machine is the last one here as well
