@@ -157,10 +157,11 @@ expect_cmd 0 "the host is read from each form too, without the name, the secret 
   hosts github.com https://github.com/acme/widgets.git git@github.com:acme/widgets ssh://git@github.com:22/acme/widgets https://someone:secret@github.com/acme/widgets
 expect_cmd 0 "…an ssh host alias is its own host, and a folder has none" \
   bash -c '. "$F/repo_of.sh"; [[ "$(host_of work:acme/widgets.git)" == work && -z "$(host_of /srv/acme/widgets.git)" ]]'
-expect_cmd 0 "gh is given the host with owner/repo only for a host gh itself is signed in to, other than github.com" \
+expect_cmd 0 "gh is given the host with owner/repo for github.com, named outright so no setting of gh's sends it elsewhere, and for a host gh is signed in to" \
   env PATH="$F/stub:$PATH" GH_KNOWS=git.corp.example bash -c '. "$F/repo_of.sh"
     [[ "$(target_of https://git.corp.example/acme/widgets.git)" == git.corp.example/acme/widgets \
-       && "$(target_of git@github.com:acme/widgets.git)" == acme/widgets && "$(GH_KNOWS=github.com target_of git@github.com:acme/widgets.git)" == acme/widgets ]]'
+       && "$(target_of git@github.com:acme/widgets.git)" == github.com/acme/widgets \
+       && "$(target_of https://github.com/acme/widgets)" == github.com/acme/widgets ]]'
 expect_cmd 0 "…and owner/repo alone for an ssh host alias, one with a dot in it too, a host gh doesn't know, or a folder" \
   env PATH="$F/stub:$PATH" bash -c '. "$F/repo_of.sh"; for u in work:acme/widgets.git git@github.com-work:acme/widgets.git \
       https://git.corp.example/acme/widgets.git /srv/acme/widgets.git; do [[ "$(target_of "$u")" == acme/widgets ]] || exit 1; done; ! grep -qs auth "$F/gh.log"'

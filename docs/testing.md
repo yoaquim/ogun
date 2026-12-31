@@ -73,7 +73,7 @@ on the maintainer's Mac, in one command:
    is dropped and never pushed.
 5. It pushes that tag and no other, then makes a GitHub Release from it with the same
    change list (`gh`), in the repository `origin`'s URL names: its owner and repo, with
-   the host only when `gh` is signed in to it. So an ssh host alias works, and nothing
+   the host when it is github.com or one `gh` is signed in to. So an ssh host alias works, and nothing
    else in the URL is passed on.
 
 The signed tag is the release. The GitHub Release is only a page for the change list: when
