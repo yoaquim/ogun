@@ -131,10 +131,23 @@ expect_cmd 1 "an argument it doesn't take: refused with how to run it" \
   bash -c 'cd "$F/work" && bash ./release.sh 9.9.9 > "$F/out" 2>&1; rc=$?; says "release.sh" && ! here v9.9.9 || exit 9; exit $rc'
 
 fresh
-expect_cmd 0 "the GitHub Release is made in origin's repository, by its URL, whatever gh would pick itself" \
-  bash -c 'rel 0.1.0 y && grep -qF "[-R] [$F/gh.git]" "$F/gh.log"'
-expect_cmd 1 "…and the command said when it fails names that repository too" \
-  bash -c 'commit "More" && git -C "$F/work" push -q origin main; GH_RC=1 rel 0.2.0 y; rc=$?; says "-R $F/gh.git" || exit 9; exit $rc'
+expect_cmd 0 "the GitHub Release is made in origin's repository, named owner/repo from its URL, whatever gh would pick itself" \
+  bash -c 'rel 0.1.0 y && grep -qF "[-R] [rel/gh]" "$F/gh.log"'
+expect_cmd 1 "…and the command said when it fails names that repository too, never the URL" \
+  bash -c 'commit "More" && git -C "$F/work" push -q origin main; GH_RC=1 rel 0.2.0 y; rc=$?; says "-R rel/gh " && ! says "gh.git" || exit 9; exit $rc'
+# the script's own function, on the forms a remote's URL takes
+eval "$(sed -n '/^repo_of() {$/,/^}$/p' "$R")"
+names() { local want="$1" u; shift; for u in "$@"; do [[ "$(repo_of "$u")" == "$want" ]] || { echo "  $u gave '$(repo_of "$u")'"; return 1; }; done; }
+expect_cmd 0 "owner/repo is read from https, ssh and scp-style URLs, with or without .git, a port or a trailing slash" \
+  names acme/widgets https://github.com/acme/widgets.git https://github.com/acme/widgets https://github.com/acme/widgets/ \
+    git@github.com:acme/widgets.git ssh://git@github.com/acme/widgets.git ssh://git@github.com:22/acme/widgets git://github.com/acme/widgets.git
+expect_cmd 0 "…from an ssh host alias, which names no GitHub host gh would know" \
+  names acme/widgets work:acme/widgets.git git@work:acme/widgets
+expect_cmd 0 "…and from a URL carrying a name and a secret, neither of which is kept" \
+  names acme/widgets https://someone:secret@github.com/acme/widgets.git
+expect_cmd 0 "a URL with no owner and repo in it gives nothing" \
+  bash -c 'eval "$(sed -n "/^repo_of() {\$/,/^}\$/p" "$R")"; for u in widgets https://github.com/widgets "git@github.com:widgets.git" "https://github.com/ac me/widgets" ""; do
+             o=$(repo_of "$u") && exit 1; [[ -z "$o" ]] || exit 1; done'
 expect_cmd 0 "only the tag asked about is pushed, even when git is set to push every tag it can (push.followTags)" \
   bash -c 'w="$F/work"; git -C "$w" config push.followTags true && git -C "$w" tag -a mine -m mine && commit "Again" \
            && git -C "$w" push -q --no-follow-tags origin main && rel 0.3.0 y && there v0.3.0 && ! there mine'
@@ -151,9 +164,18 @@ expect_cmd 1 "a file git doesn't know is dirty even when git is set not to show 
   bash -c 'w="$F/work"; commit "Yet more" && git -C "$w" push -q --no-follow-tags origin main && git -C "$w" config status.showUntrackedFiles no
            echo x > "$w/new.txt"; rel 0.6.0 y; rc=$?; rm -f "$w/new.txt"; git -C "$w" config --unset status.showUntrackedFiles
            says "uncommitted" && ! here v0.6.0 || exit 9; exit $rc'
-expect_cmd 0 "origin pushing to another URL than it fetches from: the GitHub Release is made where the tag went" \
-  bash -c 'w="$F/work"; rm -f "$F/gh.log"; git clone -q --bare "$F/gh.git" "$F/push.git" 2>/dev/null && git -C "$w" remote set-url --push origin "$F/push.git" \
-           && rel 0.6.0 y && git -C "$F/push.git" rev-parse -q --verify refs/tags/v0.6.0 >/dev/null && grep -qF "[-R] [$F/push.git]" "$F/gh.log"'
+expect_cmd 1 "origin pushing to another repository than it fetches from: refused, naming both, before anything is asked" \
+  bash -c 'w="$F/work"; rm -f "$F/gh.log"; git clone -q --bare "$F/gh.git" "$F/push.git" 2>/dev/null && git -C "$w" remote set-url --push origin "$F/push.git"
+           rel 0.6.0 y; rc=$?; git -C "$w" remote set-url --delete --push origin "$F/push.git"
+           says "rel/gh" && says "rel/push" && ! says "Version" && ! here v0.6.0 && no_gh \
+             && ! git -C "$F/push.git" rev-parse -q --verify refs/tags/v0.6.0 >/dev/null || exit 9; exit $rc'
+expect_cmd 0 "…another URL for the same repository is fine: this release and the next both go through" \
+  bash -c 'w="$F/work"; git -C "$w" remote set-url --push origin "$F/../rel/gh.git" && rel 0.6.0 y && there v0.6.0 && grep -qF "[-R] [rel/gh]" "$F/gh.log" \
+           && commit "And on" && git -C "$w" push -q --no-follow-tags origin main && rel 0.7.0 y && there v0.7.0 && says "since v0.6.0"; rc=$?
+           git -C "$w" remote set-url --delete --push origin "$F/../rel/gh.git"; exit $rc'
+expect_cmd 1 "a remote whose URL names no owner and repo: refused before anything is asked, the URL not printed" \
+  bash -c 'w="$F/work"; git -C "$w" remote set-url origin "https://someone:secret@github.com/widgets"; rel 0.8.0 y; rc=$?
+           git -C "$w" remote set-url origin "$F/gh.git"; says "owner/repo" && ! says "secret" && ! says "Version" && ! here v0.8.0 || exit 9; exit $rc'
 
 # a Mac's /bin/bash is 3.2, and the script is run there: the whole good path under one
 # (the test container builds it as bash3.2; a Mac has it as /bin/bash)
@@ -164,6 +186,11 @@ if [[ -n "$B32" ]]; then
   expect_cmd 0 "a first and a second release under bash 3.2 ($("$B32" -c 'echo "$BASH_VERSION"'))" \
     env REL_SHELL="$B32" bash -c 'rel 0.9.0 y && git -C "$F/work" verify-tag v0.9.0 && commit "Next" && git -C "$F/work" push -q origin main \
       && ! rel 0.9.0 y && rel 0.10.0 y && there v0.10.0 && says "Next"'
+  expect_cmd 0 "…and every form of URL reads the same there" \
+    "$B32" -c 'eval "$(sed -n "/^repo_of() {\$/,/^}\$/p" "$R")"
+      for u in https://github.com/acme/widgets.git git@github.com:acme/widgets ssh://git@github.com:22/acme/widgets/ work:acme/widgets.git \
+               https://someone:secret@github.com/acme/widgets /srv/acme/widgets.git; do [[ "$(repo_of "$u")" == acme/widgets ]] || exit 1; done
+      ! repo_of https://github.com/widgets'
 else
   echo "  skip  a release under bash 3.2: no bash3.2 here (the test container has one)"
   [[ -n "${TEST_SKIPS:-}" ]] && printf '%s\n' "$(basename "$0")" >> "$TEST_SKIPS"

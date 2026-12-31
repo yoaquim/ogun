@@ -16,6 +16,24 @@ branch=main
 die() { echo "ogun release: $*" >&2; exit 1; }
 say() { echo "ogun release: $*"; }
 
+# repo_of <url> — the owner/repo a remote's URL ends in, for gh: the URL itself may carry
+# a secret, or an ssh host alias gh doesn't know. Nothing, and 1, when it names none.
+repo_of() {
+    local u="${1%/}" path owner name ok='^[A-Za-z0-9._-]+$'
+    u="${u%.git}"
+    if [[ "$u" =~ ^[a-z][a-z0-9+.-]*://([^/]*)/(.*)$ ]]; then   # scheme://[user@]host[:port]/path
+        path="${BASH_REMATCH[2]}"
+    elif [[ "$u" =~ ^([^@/]+@)?[^:/]+:(.*)$ ]]; then            # [user@]host:path
+        path="${BASH_REMATCH[2]}"
+    else                                                         # a folder
+        path="$u"
+    fi
+    [[ "$path" =~ ^(.*/)?([^/]+)/([^/]+)$ ]] || return 1
+    owner="${BASH_REMATCH[2]}" name="${BASH_REMATCH[3]}"
+    [[ "$owner" =~ $ok && "$name" =~ $ok ]] || return 1
+    echo "$owner/$name"
+}
+
 (( $# == 0 )) || die "it takes no arguments, and asks for the version — run: ./release.sh"
 cd "$here" || die "could not enter $here"
 
@@ -23,6 +41,12 @@ on=$(git symbolic-ref --quiet --short HEAD) || on="no branch"
 [[ "$on" == "$branch" ]] || die "this checkout is on $on, not $branch: a release is made from $branch"
 # untracked files asked for by name: git may be set not to show them
 [[ -z "$(git status --porcelain --untracked-files=normal)" ]] || die "the tree has uncommitted changes or untracked files: commit or remove them first"
+
+# one repository is released to: what the remote is read from is where the tag goes, and
+# where the GitHub Release is made
+repo=$(repo_of "$(git remote get-url "$remote" 2>/dev/null)") || die "can't tell the owner/repo from $remote's URL"
+to=$(repo_of "$(git remote get-url --push "$remote" 2>/dev/null)") || die "can't tell the owner/repo from $remote's push URL"
+[[ "$repo" == "$to" ]] || die "$remote fetches from $repo and pushes to $to: a release needs both to be one repository"
 
 # the remote is asked directly, so nothing here trusts a remembered copy of it; its tags
 # come too, so a release made on another machine is the last one here as well
@@ -99,9 +123,8 @@ git push --quiet --no-follow-tags "$remote" "refs/tags/$tag" \
     || die "could not push $tag to $remote. It is still here: push it (git push $remote $tag) or drop it (git tag -d $tag)"
 say "$tag is signed and on $remote"
 
-# in the repository the tag went to, named by the URL it was pushed to: left to itself gh
-# may pick another (its own default, or a remote named upstream)
-repo=$(git remote get-url --push "$remote")
+# in the repository the tag went to, by name: left to itself gh may pick another (its own
+# default, or a remote named upstream)
 if ! gh release create "$tag" -R "$repo" --verify-tag --title "$tag" --notes "$notes"; then
     die "$tag is released, but its GitHub Release was not made — run: gh release create $tag -R $repo --verify-tag --notes-from-tag"
 fi
