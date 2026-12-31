@@ -103,6 +103,8 @@ head=$(git rev-parse HEAD)
 [[ "$head" == "$theirs" ]] || die "$branch differs from $remote/$branch: push or pull until they match"
 
 version='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+# the version tags here, highest first, one a line whatever git is set to show (columns)
+version_tags() { git for-each-ref --sort=-v:refname --format='%(refname:lstrip=2)' 'refs/tags/v*' | grep -E "^v${version:1}"; }
 # a version tag here that the remote lacks is a release left half made (a push that
 # failed, say): it is never counted as the last release, and nothing goes on over it
 released=$(git ls-remote --tags --refs "$remote" 'v*' 2>/dev/null) || die "could not read $remote's tags"
@@ -110,8 +112,8 @@ released=$(awk '{ sub("^refs/tags/", "", $2); print $2 }' <<<"$released")
 while read -r t; do
     grep -qxF "$t" <<<"$released" \
         || die "$t is a version tag here that $remote doesn't have: push it (git push $remote $t) or drop it (git tag -d $t)"
-done < <(git tag --list 'v*' | grep -E "^v${version:1}")
-last=$(git tag --list 'v*' --sort=-v:refname | grep -E "^v${version:1}" | head -1)
+done < <(version_tags)
+last=$(version_tags | head -1)
 if [[ -n "$last" ]]; then
     range="$last..$head"
     say "since $last:"

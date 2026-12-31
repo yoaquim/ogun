@@ -211,6 +211,11 @@ expect_cmd 1 "the checkout moving on while a question waits: refused, said, and 
   bash -c 'rm -f "$F/out" "$F/gh.log"; commit "Checked" && git -C "$F/work" push -q --no-follow-tags origin main || exit 9
            moved 0.8.0 y; rc=$?; says "Version" || exit 9; git -C "$F/work" reset -q --hard origin/main
            says "moved" && ! here v0.8.0 && ! there v0.8.0 && no_gh || exit 9; exit $rc'
+expect_cmd 1 "git set to list tags in columns: the releases are still all seen, the last one and a leftover alike" \
+  bash -c 'w="$F/work"; rm -f "$F/gh.log"; git -C "$w" config column.ui always; commit "Columns" && git -C "$w" push -q --no-follow-tags origin main || exit 9
+           rel 0.0.1 y; a=$?; says "since v0.7.0" && says "not above" && ! here v0.0.1 || exit 9
+           git -C "$w" tag -a v0.9.0 -m v0.9.0; rel 0.9.1 y; b=$?; says "v0.9.0 is a version tag here" && ! here v0.9.1 && no_gh || exit 9
+           git -C "$w" tag -d v0.9.0 >/dev/null; git -C "$w" config --unset column.ui; (( a == 1 && b == 1 )) && exit 1; exit 9'
 expect_cmd 1 "a remote whose URL names no owner and repo: refused before anything is asked, the URL not printed" \
   bash -c 'w="$F/work"; git -C "$w" remote set-url origin "https://someone:secret@github.com/widgets"; rel 0.8.0 y; rc=$?
            git -C "$w" remote set-url origin "$F/gh.git"; says "owner/repo" && ! says "secret" && ! says "Version" && ! here v0.8.0 || exit 9; exit $rc'
