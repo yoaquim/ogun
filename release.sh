@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# release.sh — release the checkout this script sits in: a version tag signed with git's
+# own signing key (user.signingkey), pushed, with a GitHub Release on top.
+#
+# It shows the commits and a summary of the diff since the last version tag, asks for the
+# new version, and asks once more before it makes anything. Only a clean main that matches
+# its remote is released. The tag is what a release is: the GitHub Release is a page for
+# the change list, and when making it fails the pushed tag stays (docs/testing.md#releasing).
+#
+#   ./release.sh
+set -uo pipefail
+
+here=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+remote=origin
+branch=main
+die() { echo "ogun release: $*" >&2; exit 1; }
+say() { echo "ogun release: $*"; }
+
+(( $# == 0 )) || die "it takes no arguments, and asks for the version — run: ./release.sh"
+cd "$here" || die "could not enter $here"
+
+on=$(git symbolic-ref --quiet --short HEAD) || on="no branch"
+[[ "$on" == "$branch" ]] || die "this checkout is on $on, not $branch: a release is made from $branch"
+[[ -z "$(git status --porcelain)" ]] || die "the tree has uncommitted changes or untracked files: commit or remove them first"
+
+# the remote is asked directly, so nothing here trusts a remembered copy of it; its tags
+# come too, so a release made on another machine is the last one here as well
+theirs=$(git ls-remote "$remote" "refs/heads/$branch" 2>/dev/null | awk '{ print $1 }')
+[[ -n "$theirs" ]] || die "could not read $branch from $remote"
+git fetch --quiet --tags "$remote" || die "could not fetch $remote's tags"
+[[ "$(git rev-parse HEAD)" == "$theirs" ]] || die "$branch differs from $remote/$branch: push or pull until they match"
+
+version='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+last=$(git tag --list 'v*' --sort=-v:refname | grep -E "^v${version:1}" | head -1)
+if [[ -n "$last" ]]; then
+    range="$last..HEAD"
+    say "since $last:"
+else
+    range=HEAD
+    say "no release yet, so every commit:"
+fi
+count=$(git rev-list --count "$range") || die "could not list the commits since ${last:-the start}"
+(( count > 0 )) || die "nothing to release: no commit since $last"
+notes=$(git log --format='- %s' "$range")
+echo
+git --no-pager log --format='  %h %s' "$range"
+echo
+if [[ -n "$last" ]]; then
+    git --no-pager diff --stat "$last" HEAD
+else
+    # the whole repo would be listed file by file: one line instead
+    git --no-pager diff --shortstat "$(git hash-object -t tree /dev/null)" HEAD
+fi
+echo
+
+# above <a> <b> — version a is higher than version b
+above() {
+    local a1 a2 a3 b1 b2 b3
+    IFS=. read -r a1 a2 a3 <<<"$1"
+    IFS=. read -r b1 b2 b3 <<<"$2"
+    (( a1 != b1 )) && { (( a1 > b1 )); return; }
+    (( a2 != b2 )) && { (( a2 > b2 )); return; }
+    (( a3 > b3 ))
+}
+
+printf 'Version (last: %s): ' "${last:-none}"
+read -r ver || ver=""
+ver=${ver#v}
+[[ -n "$ver" ]] || die "no version given: nothing made"
+[[ "$ver" =~ $version ]] || die "'$ver' is not a version: three numbers, as in 1.2.3"
+tag="v$ver"
+if [[ -n "$last" ]]; then
+    above "$ver" "${last#v}" || die "$tag is not above the last release, $last"
+fi
+
+printf 'Sign %s at %s and push it to %s? [y/N] ' "$tag" "$(git rev-parse --short HEAD)" "$remote"
+read -r yes || yes=""
+case "$yes" in
+    y|Y|yes) ;;
+    *) die "not released: nothing made" ;;
+esac
+
+git tag -s "$tag" -m "$tag" -m "$notes" || die "git could not sign $tag (is user.signingkey set?): nothing made"
+if ! git verify-tag "$tag" >/dev/null 2>&1; then
+    git tag -d "$tag" >/dev/null
+    die "git can't verify $tag's signature against its signers (an ssh key must be in gpg.ssh.allowedSignersFile): tag dropped, nothing pushed"
+fi
+git push --quiet "$remote" "refs/tags/$tag" \
+    || die "could not push $tag to $remote. It is still here: push it (git push $remote $tag) or drop it (git tag -d $tag)"
+say "$tag is signed and on $remote"
+
+if ! gh release create "$tag" --verify-tag --title "$tag" --notes "$notes"; then
+    die "$tag is released, but its GitHub Release was not made — run: gh release create $tag --verify-tag --notes-from-tag"
+fi
+say "GitHub Release $tag made"

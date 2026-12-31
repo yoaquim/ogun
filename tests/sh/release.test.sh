@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+# release.sh — a release of the checkout it sits in: the changes since the last version
+# tag, a version asked for, a tag signed with git's own signing key, pushed, and a GitHub
+# Release on top. It refuses anything but a clean main that matches its remote, and makes
+# nothing on a "no". A scratch repo with a local bare remote stands in for GitHub, a
+# throwaway ssh key signs, and gh is a stub that logs how it was called.
+# shellcheck disable=SC2016  # the bash -c bodies expand in the child, on purpose
+set -uo pipefail
+# shellcheck source=/dev/null
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+echo "release.sh"
+
+R="$OGUN/release.sh"
+F="$TEST_TMP/rel"
+mkdir -p "$F/stub"
+# no setting of the machine running the tests reaches the scratch repo's git
+export R F GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+ssh-keygen -q -t ed25519 -N '' -C t@t -f "$F/key"
+ssh-keygen -q -t ed25519 -N '' -C other -f "$F/other"
+echo "t@t $(cat "$F/key.pub")" > "$F/signers"
+echo "t@t $(cat "$F/other.pub")" > "$F/strangers"
+cat > "$F/stub/gh" <<'EOF'
+#!/usr/bin/env bash
+{ printf 'gh'; printf ' [%s]' "$@"; echo; } >> "$F/gh.log"
+exit "${GH_RC:-0}"
+EOF
+chmod +x "$F/stub/gh"
+
+# fresh — a new remote and a clone of it on main, two commits pushed, signing set up
+fresh() {
+  rm -rf "$F/gh.git" "$F/work" "$F/gh.log" "$F/out"
+  git init -q --bare -b main "$F/gh.git"
+  git clone -q "$F/gh.git" "$F/work" 2>/dev/null
+  ( cd "$F/work" && git checkout -q -b main 2>/dev/null
+    cp "$R" release.sh && git add release.sh && git commit -qm "First change" \
+      && echo a > a.txt && git add a.txt && git commit -qm "Second change" && git push -q origin main \
+      && git config gpg.format ssh && git config user.signingkey "$F/key" \
+      && git config gpg.ssh.allowedSignersFile "$F/signers" )
+}
+# rel <answers…> — run the checkout's script, each answer a line on its stdin; what it
+# printed (both streams) is left in $F/out
+rel() { ( cd "$F/work" && printf '%s\n' "$@" | PATH="$F/stub:$PATH" "${REL_SHELL:-bash}" ./release.sh > "$F/out" 2>&1 ); }
+says() { grep -qF -- "$1" "$F/out"; }
+here() { git -C "$F/work" rev-parse -q --verify "refs/tags/$1" >/dev/null; }
+there() { git -C "$F/gh.git" rev-parse -q --verify "refs/tags/$1" >/dev/null; }
+no_tags() { [[ -z "$(git -C "$F/work" tag)" && -z "$(git -C "$F/gh.git" tag)" ]]; }
+no_gh() { [[ ! -e "$F/gh.log" ]]; }
+commit() { ( cd "$F/work" && echo "$1" >> a.txt && git commit -qam "$1" ); }
+export -f fresh rel says here there no_tags no_gh commit
+
+fresh
+expect_cmd 0 "a good run: a tag for the version given, in the checkout and on the remote" \
+  bash -c 'rel 0.1.0 y && here v0.1.0 && there v0.1.0'
+expect_cmd 0 "…annotated and signed: git verify-tag accepts it against the signer" \
+  bash -c '[[ "$(git -C "$F/work" cat-file -t v0.1.0)" == tag ]] && git -C "$F/work" verify-tag v0.1.0'
+expect_cmd 0 "…at main's commit, on the remote as the same tag object, its message the change list" \
+  bash -c 'w="$F/work"; [[ "$(git -C "$w" rev-parse "v0.1.0^{commit}")" == "$(git -C "$w" rev-parse main)" \
+             && "$(git -C "$w" rev-parse v0.1.0)" == "$(git -C "$F/gh.git" rev-parse v0.1.0)" ]] \
+           && m=$(git -C "$w" tag -l --format="%(contents)" v0.1.0) && [[ "$m" == *"- First change"* && "$m" == *"- Second change"* ]]'
+expect_cmd 0 "…the changes were printed before the version was asked for" \
+  bash -c 'c=$(grep -n "Second change" "$F/out" | head -1 | cut -d: -f1); a=$(grep -n "Version" "$F/out" | head -1 | cut -d: -f1)
+           [[ -n "$c" && -n "$a" ]] && (( c < a )) && says "First change"'
+expect_cmd 0 "…and the GitHub Release is made from the tag, which must be on the remote, with the change list" \
+  bash -c '[[ "$(grep -c "^gh \[" "$F/gh.log")" == 1 ]] && l=$(tr "\n" " " < "$F/gh.log") \
+           && [[ "$l" == "gh [release] [create] [v0.1.0]"* && "$l" == *"[--verify-tag]"* && "$l" == *"- Second change"* ]]'
+expect_cmd 0 "a version typed with its v is the same version" \
+  bash -c 'commit "Fourth change" && git -C "$F/work" push -q origin main && rel v0.1.1 y && there v0.1.1 && ! here vv0.1.1'
+expect_cmd 0 "the next release shows only what came after the last tag, with a summary of the diff" \
+  bash -c 'rm -f "$F/gh.log"; commit "Third change" && git -C "$F/work" push -q origin main && rel 0.2.0 y && there v0.2.0 \
+           && says "Third change" && ! says "Second change" && says "v0.1.1" && says "1 file changed" \
+           && ! grep -q "Second change" "$F/gh.log"'
+expect_cmd 1 "nothing new since the last tag: refused, said" \
+  bash -c 'rm -f "$F/gh.log"; rel 0.3.0 y; rc=$?; says "v0.2.0" && ! here v0.3.0 && no_gh || exit 9; exit $rc'
+expect_cmd 0 "a tag made elsewhere and already on the remote counts as the last one" \
+  bash -c 'git clone -q "$F/gh.git" "$F/mac2" 2>/dev/null && ( cd "$F/mac2" && echo b > b.txt && git add b.txt && git commit -qm "Elsewhere" \
+             && git push -q origin main && git tag -a v0.5.0 -m v0.5.0 && git push -q origin v0.5.0 ) \
+           && git -C "$F/work" pull -q --ff-only origin main && commit "Fifth change" && git -C "$F/work" push -q origin main \
+           && ! rel 0.4.0 y && says "v0.5.0" && ! here v0.4.0 && rel 0.5.1 y && says "Fifth change" && ! says "Elsewhere" && there v0.5.1'
+
+fresh
+expect_cmd 1 "a no at the last question: no tag anywhere, gh never called" \
+  bash -c 'rel 0.1.0 n; rc=$?; no_tags && no_gh || exit 9; exit $rc'
+expect_cmd 1 "…and anything but a yes is a no" \
+  bash -c 'rel 0.1.0 ""; rc=$?; no_tags && no_gh || exit 9; exit $rc'
+expect_cmd 1 "no version given: nothing made" \
+  bash -c 'rel ""; rc=$?; no_tags && no_gh || exit 9; exit $rc'
+expect_cmd 1 "a version that isn't three numbers: refused, nothing made" \
+  bash -c 'rel 1.2 y; rc=$?; says "1.2" && no_tags && no_gh || exit 9; exit $rc'
+expect_cmd 1 "…nor one with a leading zero or anything after the numbers" \
+  bash -c 'rel 01.2.3 y; a=$?; rel 1.2.3-rc1 y; b=$?; no_tags && no_gh || exit 9; (( a == 1 && b == 1 )) && exit 1; exit 9'
+expect_cmd 1 "a dirty tree: refused, the reason named, before anything is asked" \
+  bash -c 'echo x >> "$F/work/a.txt"; rel 0.1.0 y; rc=$?; git -C "$F/work" checkout -q a.txt
+           says "uncommitted" && ! says "Version" && no_tags && no_gh || exit 9; exit $rc'
+expect_cmd 1 "…a file git doesn't know is dirty too" \
+  bash -c 'echo x > "$F/work/new.txt"; rel 0.1.0 y; rc=$?; rm -f "$F/work/new.txt"; says "uncommitted" && no_tags || exit 9; exit $rc'
+expect_cmd 1 "another branch: refused, naming it" \
+  bash -c 'git -C "$F/work" switch -q -c topic; rel 0.1.0 y; rc=$?; git -C "$F/work" switch -q main; git -C "$F/work" branch -q -D topic
+           says "topic" && says "main" && no_tags && no_gh || exit 9; exit $rc'
+expect_cmd 1 "no branch at all (a detached HEAD): refused" \
+  bash -c 'git -C "$F/work" switch -q --detach; rel 0.1.0 y; rc=$?; git -C "$F/work" switch -q main; says "main" && no_tags || exit 9; exit $rc'
+expect_cmd 1 "main ahead of its remote (a commit not pushed): refused, the reason named" \
+  bash -c 'commit "Unpushed"; rel 0.1.0 y; rc=$?; git -C "$F/work" reset -q --hard origin/main
+           says "differs" && says "origin" && no_tags && no_gh || exit 9; exit $rc'
+expect_cmd 1 "main behind its remote (a commit pushed from elsewhere): refused" \
+  bash -c 'git clone -q "$F/gh.git" "$F/mac3" 2>/dev/null && ( cd "$F/mac3" && echo c > c.txt && git add c.txt && git commit -qm "Elsewhere" && git push -q origin main )
+           rel 0.1.0 y; rc=$?; says "differs" && no_tags && no_gh || exit 9; git -C "$F/work" pull -q --ff-only origin main; exit $rc'
+expect_cmd 1 "a remote that can't be reached: refused, nothing made" \
+  bash -c 'git -C "$F/work" remote set-url origin "$F/nowhere.git"; rel 0.1.0 y; rc=$?; git -C "$F/work" remote set-url origin "$F/gh.git"
+           says "origin" && no_tags && no_gh || exit 9; exit $rc'
+expect_cmd 1 "git has no signing key: refused, no tag anywhere" \
+  bash -c 'git -C "$F/work" config --unset user.signingkey; rel 0.1.0 y; rc=$?; git -C "$F/work" config user.signingkey "$F/key"
+           says "sign" && no_tags && no_gh || exit 9; exit $rc'
+expect_cmd 1 "a tag git can't verify against the signers (another key signed it): dropped, never pushed" \
+  bash -c 'git -C "$F/work" config gpg.ssh.allowedSignersFile "$F/strangers"; rel 0.1.0 y; rc=$?
+           git -C "$F/work" config gpg.ssh.allowedSignersFile "$F/signers"; says "verify" && no_tags && no_gh || exit 9; exit $rc'
+expect_cmd 1 "the push refused by the remote: said, with the tag kept here and no GitHub Release" \
+  bash -c 'printf "#!/bin/sh\nexit 1\n" > "$F/gh.git/hooks/pre-receive"; chmod +x "$F/gh.git/hooks/pre-receive"; rel 0.1.0 y; rc=$?
+           rm -f "$F/gh.git/hooks/pre-receive"; says "push" && here v0.1.0 && ! there v0.1.0 && no_gh || exit 9
+           git -C "$F/work" tag -d v0.1.0 >/dev/null; exit $rc'
+expect_cmd 1 "the GitHub Release failing: said, with the command to make it, and the pushed tag stays" \
+  bash -c 'GH_RC=1 rel 0.1.0 y; rc=$?; says "gh release create v0.1.0" && here v0.1.0 && there v0.1.0 || exit 9; exit $rc'
+expect_cmd 1 "a version not above the last release: refused" \
+  bash -c 'rm -f "$F/gh.log"; commit "Later" && git -C "$F/work" push -q origin main; rel 0.1.0 y; a=$?; rel 0.0.9 y; b=$?
+           says "v0.1.0" && ! here v0.0.9 && no_gh || exit 9; (( a == 1 && b == 1 )) && exit 1; exit 9'
+expect_cmd 0 "…and versions compare as numbers: 0.10.0 is above 0.9.0" \
+  bash -c 'rel 0.9.0 y && commit "Later still" && git -C "$F/work" push -q origin main && rel 0.10.0 y && there v0.10.0'
+expect_cmd 0 "it releases the checkout it sits in, wherever it is run from" \
+  bash -c 'commit "Last" && git -C "$F/work" push -q origin main && cd / && printf "1.0.0\ny\n" | PATH="$F/stub:$PATH" bash "$F/work/release.sh" >/dev/null 2>&1 && there v1.0.0'
+expect_cmd 1 "an argument it doesn't take: refused with how to run it" \
+  bash -c 'cd "$F/work" && bash ./release.sh 9.9.9 > "$F/out" 2>&1; rc=$?; says "release.sh" && ! here v9.9.9 || exit 9; exit $rc'
+
+# a Mac's /bin/bash is 3.2, and the script is run there: the whole good path under one
+# (the test container builds it as bash3.2; a Mac has it as /bin/bash)
+B32="$(command -v bash3.2 || true)"
+[[ -z "$B32" && "$(/bin/bash -c 'echo "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"' 2>/dev/null)" == 3.2 ]] && B32=/bin/bash
+if [[ -n "$B32" ]]; then
+  fresh
+  expect_cmd 0 "a first and a second release under bash 3.2 ($("$B32" -c 'echo "$BASH_VERSION"'))" \
+    env REL_SHELL="$B32" bash -c 'rel 0.9.0 y && git -C "$F/work" verify-tag v0.9.0 && commit "Next" && git -C "$F/work" push -q origin main \
+      && ! rel 0.9.0 y && rel 0.10.0 y && there v0.10.0 && says "Next"'
+else
+  echo "  skip  a release under bash 3.2: no bash3.2 here (the test container has one)"
+  [[ -n "${TEST_SKIPS:-}" ]] && printf '%s\n' "$(basename "$0")" >> "$TEST_SKIPS"
+fi
+
+expect_cmd 0 "the script is shellcheck clean" bash -c '! command -v shellcheck >/dev/null || shellcheck "$R"'
+
+summarize
