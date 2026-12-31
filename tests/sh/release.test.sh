@@ -136,7 +136,7 @@ expect_cmd 0 "the GitHub Release is made in origin's repository, named owner/rep
 expect_cmd 1 "…and the command said when it fails names that repository too, never the URL" \
   bash -c 'commit "More" && git -C "$F/work" push -q origin main; GH_RC=1 rel 0.2.0 y; rc=$?; says "-R rel/gh " && ! says "gh.git" || exit 9; exit $rc'
 # the script's own function, on the forms a remote's URL takes
-sed -n '/^repo_of() {$/,/^}$/p' "$R" > "$F/repo_of.sh"
+for fn in repo_of host_of target_of; do sed -n "/^$fn() {\$/,/^}\$/p" "$R"; done > "$F/repo_of.sh"
 # shellcheck source=/dev/null
 . "$F/repo_of.sh"
 names() { local want="$1" u; shift; for u in "$@"; do [[ "$(repo_of "$u")" == "$want" ]] || { echo "  $u gave '$(repo_of "$u")'"; return 1; }; done; }
@@ -150,6 +150,15 @@ expect_cmd 0 "…and from a URL carrying a name and a secret, neither of which i
 expect_cmd 0 "a URL with no owner and repo in it gives nothing" \
   bash -c '. "$F/repo_of.sh"; for u in widgets https://github.com/widgets "git@github.com:widgets.git" "https://github.com/ac me/widgets" ""; do
              o=$(repo_of "$u") && exit 1; [[ -z "$o" ]] || exit 1; done'
+hosts() { local want="$1" u; shift; for u in "$@"; do [[ "$(host_of "$u")" == "$want" ]] || { echo "  $u gave '$(host_of "$u")'"; return 1; }; done; }
+expect_cmd 0 "the host is read from each form too, without the name, the secret or the port" \
+  hosts github.com https://github.com/acme/widgets.git git@github.com:acme/widgets ssh://git@github.com:22/acme/widgets https://someone:secret@github.com/acme/widgets
+expect_cmd 0 "…an ssh host alias is its own host, and a folder has none" \
+  bash -c '. "$F/repo_of.sh"; [[ "$(host_of work:acme/widgets.git)" == work && -z "$(host_of /srv/acme/widgets.git)" ]]'
+expect_cmd 0 "gh is given the host with owner/repo when the URL names a real one, and owner/repo alone for an alias or a folder" \
+  bash -c '. "$F/repo_of.sh"; [[ "$(target_of https://git.corp.example/acme/widgets.git)" == git.corp.example/acme/widgets \
+             && "$(target_of git@github.com:acme/widgets.git)" == github.com/acme/widgets \
+             && "$(target_of work:acme/widgets.git)" == acme/widgets && "$(target_of /srv/acme/widgets.git)" == acme/widgets ]]'
 expect_cmd 0 "only the tag asked about is pushed, even when git is set to push every tag it can (push.followTags)" \
   bash -c 'w="$F/work"; git -C "$w" config push.followTags true && git -C "$w" tag -a mine -m mine && commit "Again" \
            && git -C "$w" push -q --no-follow-tags origin main && rel 0.3.0 y && there v0.3.0 && ! there mine'
@@ -180,6 +189,22 @@ expect_cmd 1 "origin with a second push URL to another repository: refused, and 
            rel 0.8.0 y; rc=$?; git -C "$w" remote set-url --delete --push origin "$F/push.git"; git -C "$w" remote set-url --delete --push origin "$F/gh.git"
            says "rel/push" && ! says "Version" && ! here v0.8.0 && ! there v0.8.0 && no_gh \
              && ! git -C "$F/push.git" rev-parse -q --verify refs/tags/v0.8.0 >/dev/null || exit 9; exit $rc'
+expect_cmd 1 "the same owner/repo on another host to push to: refused, naming both hosts, before anything is asked" \
+  bash -c 'w="$F/work"; git -C "$w" remote set-url origin "https://github.com/acme/widgets.git" && git -C "$w" remote set-url --push origin "git@gitlab.com:acme/widgets.git"
+           rel 0.8.0 y; rc=$?; git -C "$w" remote set-url --delete --push origin "git@gitlab.com:acme/widgets.git"; git -C "$w" remote set-url origin "$F/gh.git"
+           says "github.com/acme/widgets" && says "gitlab.com/acme/widgets" && ! says "Version" && ! here v0.8.0 && no_gh || exit 9; exit $rc'
+# moved <answers…> — as rel, but a commit is made in the checkout while the script waits
+# at its first question: the answers are held back until that question is in $F/out
+# (it gives up after 10 seconds, so a script that never asks fails the case, not hangs it)
+# shellcheck disable=SC2094  # the reader only waits for what the script, the writer, prints
+moved() { ( cd "$F/work" && { n=0; until grep -q "Version" "$F/out" 2>/dev/null || (( ++n > 100 )); do sleep 0.1; done
+              echo late >> a.txt && git commit -qam "Sneaked in"; printf '%s\n' "$@"; } \
+            | PATH="$F/stub:$PATH" bash ./release.sh > "$F/out" 2>&1 ); }
+export -f moved
+expect_cmd 1 "the checkout moving on while a question waits: refused, said, and no tag for the commit that was never checked" \
+  bash -c 'rm -f "$F/out" "$F/gh.log"; commit "Checked" && git -C "$F/work" push -q --no-follow-tags origin main || exit 9
+           moved 0.8.0 y; rc=$?; says "Version" || exit 9; git -C "$F/work" reset -q --hard origin/main
+           says "moved" && ! here v0.8.0 && ! there v0.8.0 && no_gh || exit 9; exit $rc'
 expect_cmd 1 "a remote whose URL names no owner and repo: refused before anything is asked, the URL not printed" \
   bash -c 'w="$F/work"; git -C "$w" remote set-url origin "https://someone:secret@github.com/widgets"; rel 0.8.0 y; rc=$?
            git -C "$w" remote set-url origin "$F/gh.git"; says "owner/repo" && ! says "secret" && ! says "Version" && ! here v0.8.0 || exit 9; exit $rc'

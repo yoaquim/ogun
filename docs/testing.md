@@ -61,10 +61,13 @@ on the maintainer's Mac, in one command:
    untracked file, and matches `origin`'s `main`, which it asks `origin` for directly. A
    version tag in the checkout that `origin` doesn't have (a push that failed) stops it
    too, with the commands to push or drop it. So does an `origin` whose URL names no
-   owner and repo, or that fetches from one repository and pushes to another.
+   owner and repo, or that fetches from one repository and pushes to another (another host
+   counts as another repository).
 2. It prints the commits since the last version tag and a summary of the diff, then asks
    for the new version: three numbers (`1.2.3`), above the last release.
-3. It asks once more. Only `y` or `yes` goes on; any other answer makes nothing.
+3. It asks once more. Only `y` or `yes` goes on; any other answer makes nothing. The
+   commit it checked in step 1 is the one tagged: when the checkout has moved on while a
+   question waited, it stops.
 4. It signs the tag `v<version>` with git's own signing key (`user.signingkey`), with the
    change list as its message, and checks it with `git verify-tag`. A tag git can't verify
    is dropped and never pushed.

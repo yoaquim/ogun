@@ -34,6 +34,38 @@ repo_of() {
     echo "$owner/$name"
 }
 
+# host_of <url> — the host a remote's URL names, without a user, a secret or a port; an
+# ssh host alias is its own host, and a folder has none
+host_of() {
+    local u="$1" at
+    if [[ "$u" =~ ^[a-z][a-z0-9+.-]*://([^/]*)/ ]]; then
+        at="${BASH_REMATCH[1]}"
+    elif [[ "$u" =~ ^(([^@/]+@)?[^:/]+): ]]; then
+        at="${BASH_REMATCH[1]}"
+    else
+        return 0
+    fi
+    at="${at##*@}"
+    echo "${at%%:*}"
+}
+
+# target_of <url> — the repository as gh takes it: host/owner/repo when the URL names a
+# real host (one with a dot), owner/repo alone for an alias or a folder
+target_of() {
+    local repo host
+    repo=$(repo_of "$1") || return 1
+    host=$(host_of "$1")
+    if [[ "$host" == *.* ]]; then echo "$host/$repo"; else echo "$repo"; fi
+}
+
+# place_of <url> — host and owner/repo together, to tell one repository from another
+place_of() {
+    local repo host
+    repo=$(repo_of "$1") || return 1
+    host=$(host_of "$1")
+    echo "${host:+$host/}$repo"
+}
+
 (( $# == 0 )) || die "it takes no arguments, and asks for the version — run: ./release.sh"
 cd "$here" || die "could not enter $here"
 
@@ -44,11 +76,14 @@ on=$(git symbolic-ref --quiet --short HEAD) || on="no branch"
 
 # one repository is released to: what the remote is read from is where the tag goes, and
 # where the GitHub Release is made
-repo=$(repo_of "$(git remote get-url "$remote" 2>/dev/null)") || die "can't tell the owner/repo from $remote's URL"
-# every URL a push goes to, since a remote may have several and git pushes to them all
+url=$(git remote get-url "$remote" 2>/dev/null)
+from=$(place_of "$url") || die "can't tell the owner/repo from $remote's URL"
+repo=$(target_of "$url")
+# every URL a push goes to, since a remote may have several and git pushes to them all;
+# the host counts, so an alias to fetch and the real host to push is refused too
 while read -r url; do
-    to=$(repo_of "$url") || die "can't tell the owner/repo from one of $remote's push URLs"
-    [[ "$repo" == "$to" ]] || die "$remote fetches from $repo and pushes to $to: a release needs both to be one repository"
+    to=$(place_of "$url") || die "can't tell the owner/repo from one of $remote's push URLs"
+    [[ "$from" == "$to" ]] || die "$remote fetches from $from and pushes to $to: a release needs both to be one repository"
 done < <(git remote get-url --push --all "$remote" 2>/dev/null)
 
 # the remote is asked directly, so nothing here trusts a remembered copy of it; its tags
@@ -56,7 +91,10 @@ done < <(git remote get-url --push --all "$remote" 2>/dev/null)
 theirs=$(git ls-remote "$remote" "refs/heads/$branch" 2>/dev/null | awk '{ print $1 }')
 [[ -n "$theirs" ]] || die "could not read $branch from $remote"
 git fetch --quiet --tags "$remote" || die "could not fetch $remote's tags"
-[[ "$(git rev-parse HEAD)" == "$theirs" ]] || die "$branch differs from $remote/$branch: push or pull until they match"
+# the commit checked here is the one shown, asked about and tagged, whatever the checkout
+# does while a question waits
+head=$(git rev-parse HEAD)
+[[ "$head" == "$theirs" ]] || die "$branch differs from $remote/$branch: push or pull until they match"
 
 version='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 # a version tag here that the remote lacks is a release left half made (a push that
@@ -69,10 +107,10 @@ while read -r t; do
 done < <(git tag --list 'v*' | grep -E "^v${version:1}")
 last=$(git tag --list 'v*' --sort=-v:refname | grep -E "^v${version:1}" | head -1)
 if [[ -n "$last" ]]; then
-    range="$last..HEAD"
+    range="$last..$head"
     say "since $last:"
 else
-    range=HEAD
+    range="$head"
     say "no release yet, so every commit:"
 fi
 count=$(git rev-list --count "$range") || die "could not list the commits since ${last:-the start}"
@@ -82,10 +120,10 @@ echo
 git --no-pager log --format='  %h %s' "$range"
 echo
 if [[ -n "$last" ]]; then
-    git --no-pager diff --stat "$last" HEAD
+    git --no-pager diff --stat "$last" "$head"
 else
     # the whole repo would be listed file by file: one line instead
-    git --no-pager diff --shortstat "$(git hash-object -t tree /dev/null)" HEAD
+    git --no-pager diff --shortstat "$(git hash-object -t tree /dev/null)" "$head"
 fi
 echo
 
@@ -109,14 +147,16 @@ if [[ -n "$last" ]]; then
     above "$ver" "${last#v}" || die "$tag is not above the last release, $last"
 fi
 
-printf 'Sign %s at %s and push it to %s? [y/N] ' "$tag" "$(git rev-parse --short HEAD)" "$remote"
+printf 'Sign %s at %s and push it to %s? [y/N] ' "$tag" "$(git rev-parse --short "$head")" "$remote"
 read -r yes || yes=""
 case "$yes" in
     y|Y|yes) ;;
     *) die "not released: nothing made" ;;
 esac
 
-git tag -s "$tag" -m "$tag" -m "$notes" || die "git could not sign $tag (is user.signingkey set?): nothing made"
+[[ "$(git rev-parse HEAD)" == "$head" ]] \
+    || die "the checkout moved on from $(git rev-parse --short "$head") while this waited: nothing made, run it again"
+git tag -s "$tag" -m "$tag" -m "$notes" "$head" || die "git could not sign $tag (is user.signingkey set?): nothing made"
 if ! git verify-tag "$tag" >/dev/null 2>&1; then
     git tag -d "$tag" >/dev/null
     die "git can't verify $tag's signature against its signers (an ssh key must be in gpg.ssh.allowedSignersFile): tag dropped, nothing pushed"
