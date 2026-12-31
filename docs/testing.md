@@ -58,14 +58,17 @@ on the maintainer's Mac, in one command:
 ```
 
 1. It refuses, naming the reason, unless the checkout is on `main`, has no uncommitted or
-   untracked file, and matches `origin`'s `main`, which it asks `origin` for directly.
+   untracked file, and matches `origin`'s `main`, which it asks `origin` for directly. A
+   version tag in the checkout that `origin` doesn't have (a push that failed) stops it
+   too, with the commands to push or drop it.
 2. It prints the commits since the last version tag and a summary of the diff, then asks
    for the new version: three numbers (`1.2.3`), above the last release.
-3. It asks once more. Anything but `y` makes nothing.
+3. It asks once more. Only `y` or `yes` goes on; any other answer makes nothing.
 4. It signs the tag `v<version>` with git's own signing key (`user.signingkey`), with the
    change list as its message, and checks it with `git verify-tag`. A tag git can't verify
    is dropped and never pushed.
-5. It pushes the tag, then makes a GitHub Release from it with the same change list (`gh`).
+5. It pushes that tag and no other, then makes a GitHub Release from it in `origin`'s
+   repository, with the same change list (`gh`).
 
 The signed tag is the release. The GitHub Release is only a page for the change list: when
 making it fails, the script says so with the command to make it, and the pushed tag stays.

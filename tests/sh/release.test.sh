@@ -130,6 +130,23 @@ expect_cmd 0 "it releases the checkout it sits in, wherever it is run from" \
 expect_cmd 1 "an argument it doesn't take: refused with how to run it" \
   bash -c 'cd "$F/work" && bash ./release.sh 9.9.9 > "$F/out" 2>&1; rc=$?; says "release.sh" && ! here v9.9.9 || exit 9; exit $rc'
 
+fresh
+expect_cmd 0 "the GitHub Release is made in origin's repository, by its URL, whatever gh would pick itself" \
+  bash -c 'rel 0.1.0 y && grep -qF "[-R] [$F/gh.git]" "$F/gh.log"'
+expect_cmd 1 "…and the command said when it fails names that repository too" \
+  bash -c 'commit "More" && git -C "$F/work" push -q origin main; GH_RC=1 rel 0.2.0 y; rc=$?; says "-R $F/gh.git" || exit 9; exit $rc'
+expect_cmd 0 "only the tag asked about is pushed, even when git is set to push every tag it can (push.followTags)" \
+  bash -c 'w="$F/work"; git -C "$w" config push.followTags true && git -C "$w" tag -a mine -m mine && commit "Again" \
+           && git -C "$w" push -q --no-follow-tags origin main && rel 0.3.0 y && there v0.3.0 && ! there mine'
+expect_cmd 1 "a version tag here that origin doesn't have (a push that failed): refused, naming it, before anything is asked" \
+  bash -c 'w="$F/work"; rm -f "$F/gh.log"; commit "Onward" && git -C "$w" push -q --no-follow-tags origin main && git -C "$w" tag -a v0.4.0 -m v0.4.0
+           rel 0.5.0 y; rc=$?; says "v0.4.0" && says "git push origin v0.4.0" && says "git tag -d v0.4.0" && ! says "Version" \
+             && ! here v0.5.0 && ! there v0.4.0 && no_gh || exit 9; exit $rc'
+expect_cmd 0 "…and once it is dropped the release goes on from origin's last one" \
+  bash -c 'git -C "$F/work" tag -d v0.4.0 >/dev/null && rel 0.4.0 y && there v0.4.0 && says "since v0.3.0" && says "Onward"'
+expect_cmd 0 "a tag here that isn't a version is nobody's business" \
+  bash -c 'commit "Still" && git -C "$F/work" push -q --no-follow-tags origin main && git -C "$F/work" tag vnext && rel 0.5.0 y && there v0.5.0'
+
 # a Mac's /bin/bash is 3.2, and the script is run there: the whole good path under one
 # (the test container builds it as bash3.2; a Mac has it as /bin/bash)
 B32="$(command -v bash3.2 || true)"

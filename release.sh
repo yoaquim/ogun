@@ -31,6 +31,14 @@ git fetch --quiet --tags "$remote" || die "could not fetch $remote's tags"
 [[ "$(git rev-parse HEAD)" == "$theirs" ]] || die "$branch differs from $remote/$branch: push or pull until they match"
 
 version='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+# a version tag here that the remote lacks is a release left half made (a push that
+# failed, say): it is never counted as the last release, and nothing goes on over it
+released=$(git ls-remote --tags --refs "$remote" 'v*' 2>/dev/null) || die "could not read $remote's tags"
+released=$(awk '{ sub("^refs/tags/", "", $2); print $2 }' <<<"$released")
+while read -r t; do
+    grep -qxF "$t" <<<"$released" \
+        || die "$t is a version tag here that $remote doesn't have: push it (git push $remote $t) or drop it (git tag -d $t)"
+done < <(git tag --list 'v*' | grep -E "^v${version:1}")
 last=$(git tag --list 'v*' --sort=-v:refname | grep -E "^v${version:1}" | head -1)
 if [[ -n "$last" ]]; then
     range="$last..HEAD"
@@ -85,11 +93,15 @@ if ! git verify-tag "$tag" >/dev/null 2>&1; then
     git tag -d "$tag" >/dev/null
     die "git can't verify $tag's signature against its signers (an ssh key must be in gpg.ssh.allowedSignersFile): tag dropped, nothing pushed"
 fi
-git push --quiet "$remote" "refs/tags/$tag" \
+# this tag and no other: git set to push every tag it can (push.followTags) would send more
+git push --quiet --no-follow-tags "$remote" "refs/tags/$tag" \
     || die "could not push $tag to $remote. It is still here: push it (git push $remote $tag) or drop it (git tag -d $tag)"
 say "$tag is signed and on $remote"
 
-if ! gh release create "$tag" --verify-tag --title "$tag" --notes "$notes"; then
-    die "$tag is released, but its GitHub Release was not made — run: gh release create $tag --verify-tag --notes-from-tag"
+# in the repository the tag went to, named by its URL: left to itself gh may pick another
+# (its own default, or a remote named upstream)
+repo=$(git remote get-url "$remote")
+if ! gh release create "$tag" -R "$repo" --verify-tag --title "$tag" --notes "$notes"; then
+    die "$tag is released, but its GitHub Release was not made — run: gh release create $tag -R $repo --verify-tag --notes-from-tag"
 fi
 say "GitHub Release $tag made"
