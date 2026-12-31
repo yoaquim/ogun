@@ -21,7 +21,8 @@ cd "$here" || die "could not enter $here"
 
 on=$(git symbolic-ref --quiet --short HEAD) || on="no branch"
 [[ "$on" == "$branch" ]] || die "this checkout is on $on, not $branch: a release is made from $branch"
-[[ -z "$(git status --porcelain)" ]] || die "the tree has uncommitted changes or untracked files: commit or remove them first"
+# untracked files asked for by name: git may be set not to show them
+[[ -z "$(git status --porcelain --untracked-files=normal)" ]] || die "the tree has uncommitted changes or untracked files: commit or remove them first"
 
 # the remote is asked directly, so nothing here trusts a remembered copy of it; its tags
 # come too, so a release made on another machine is the last one here as well
@@ -98,9 +99,9 @@ git push --quiet --no-follow-tags "$remote" "refs/tags/$tag" \
     || die "could not push $tag to $remote. It is still here: push it (git push $remote $tag) or drop it (git tag -d $tag)"
 say "$tag is signed and on $remote"
 
-# in the repository the tag went to, named by its URL: left to itself gh may pick another
-# (its own default, or a remote named upstream)
-repo=$(git remote get-url "$remote")
+# in the repository the tag went to, named by the URL it was pushed to: left to itself gh
+# may pick another (its own default, or a remote named upstream)
+repo=$(git remote get-url --push "$remote")
 if ! gh release create "$tag" -R "$repo" --verify-tag --title "$tag" --notes "$notes"; then
     die "$tag is released, but its GitHub Release was not made — run: gh release create $tag -R $repo --verify-tag --notes-from-tag"
 fi

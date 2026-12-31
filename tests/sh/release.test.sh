@@ -147,6 +147,14 @@ expect_cmd 0 "…and once it is dropped the release goes on from origin's last o
 expect_cmd 0 "a tag here that isn't a version is nobody's business" \
   bash -c 'commit "Still" && git -C "$F/work" push -q --no-follow-tags origin main && git -C "$F/work" tag vnext && rel 0.5.0 y && there v0.5.0'
 
+expect_cmd 1 "a file git doesn't know is dirty even when git is set not to show such files (status.showUntrackedFiles)" \
+  bash -c 'w="$F/work"; commit "Yet more" && git -C "$w" push -q --no-follow-tags origin main && git -C "$w" config status.showUntrackedFiles no
+           echo x > "$w/new.txt"; rel 0.6.0 y; rc=$?; rm -f "$w/new.txt"; git -C "$w" config --unset status.showUntrackedFiles
+           says "uncommitted" && ! here v0.6.0 || exit 9; exit $rc'
+expect_cmd 0 "origin pushing to another URL than it fetches from: the GitHub Release is made where the tag went" \
+  bash -c 'w="$F/work"; rm -f "$F/gh.log"; git clone -q --bare "$F/gh.git" "$F/push.git" 2>/dev/null && git -C "$w" remote set-url --push origin "$F/push.git" \
+           && rel 0.6.0 y && git -C "$F/push.git" rev-parse -q --verify refs/tags/v0.6.0 >/dev/null && grep -qF "[-R] [$F/push.git]" "$F/gh.log"'
+
 # a Mac's /bin/bash is 3.2, and the script is run there: the whole good path under one
 # (the test container builds it as bash3.2; a Mac has it as /bin/bash)
 B32="$(command -v bash3.2 || true)"
