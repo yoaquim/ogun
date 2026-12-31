@@ -35,6 +35,8 @@ token items: [Setting up og](setup.md).
   this runner there, and og's core commands with an empty config folder: anything in og that
   reaches outside its folder fails it. The container, CI and the end-to-end test on a Mac:
   [Testing og](testing.md).
+- **Releases.** A release is a version tag on `main` that the maintainer signs;
+  `release.sh` makes one ([Releasing](testing.md#releasing)).
 
 `-v` before a command (or anywhere in its arguments) shows each `sbx` command Ogun runs and
 how it ended; `-vv` adds what `sbx` printed. On a terminal the output is colored; piped

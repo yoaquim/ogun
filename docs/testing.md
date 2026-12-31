@@ -48,6 +48,46 @@ Every push to `main` and every pull request runs the container (`.github/workflo
 the same `tests/docker/run.sh`, with a read-only token, no secrets, and its action pinned to a
 commit. `tests/sh/ci.test.sh` holds the workflow to that.
 
+## Releasing
+
+A release of og is a version tag on `main`, signed by the maintainer. `release.sh` makes one
+on the maintainer's Mac, in one command:
+
+```bash
+./release.sh
+```
+
+1. It refuses, naming the reason, unless the checkout is on `main`, has no uncommitted or
+   untracked file, and matches `origin`'s `main`, which it asks `origin` for directly. A
+   version tag in the checkout that `origin` doesn't have (a push that failed) stops it
+   too, with the commands to push or drop it. So does an `origin` whose URL names no
+   owner and repo, or that fetches from one repository and pushes to another (another host
+   counts as another repository).
+2. It prints the commits since the last version tag and a summary of the diff, then asks
+   for the new version: three numbers (`1.2.3`), above the last release.
+3. It asks once more. Only `y` or `yes` goes on; any other answer makes nothing. The
+   commit it checked in step 1 is the one tagged: when the checkout has moved on while a
+   question waited, it stops.
+4. It signs the tag `v<version>` with git's own signing key (`user.signingkey`), with the
+   change list as its message, and checks it with `git verify-tag`. A tag git can't verify
+   is dropped and never pushed.
+5. It pushes that tag and no other, then makes a GitHub Release from it with the same
+   change list (`gh`), in the repository `origin`'s URL names: its owner and repo, with
+   the host when it is github.com or one `gh` is signed in to. So an ssh host alias works, and nothing
+   else in the URL is passed on.
+
+The signed tag is the release. The GitHub Release is only a page for the change list: when
+making it fails, the script says so with the command to make it, and the pushed tag stays.
+Nothing is built or uploaded, since og runs from its source and its pins
+([Appendix: ogun's Python](appendix/ogun-python.md)).
+
+Before a release, run the [end-to-end test](#end-to-end). To check a release you fetched,
+`git verify-tag v<version>` against a signers file you trust; a merge to `main` that no
+signed tag covers yet is not a release.
+
+`tests/sh/release.test.sh` drives the script in a scratch repo, with a throwaway key and a
+stand-in for `gh`.
+
 ## End to end
 
 Docker Sandboxes runs each sandbox as a VM on the Mac, mounting the Mac's own paths, and
