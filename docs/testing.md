@@ -48,6 +48,37 @@ Every push to `main` and every pull request runs the container (`.github/workflo
 the same `tests/docker/run.sh`, with a read-only token, no secrets, and its action pinned to a
 commit. `tests/sh/ci.test.sh` holds the workflow to that.
 
+## Releasing
+
+A release of og is a version tag on `main`, signed by the maintainer. `release.sh` makes one
+on the maintainer's Mac, in one command:
+
+```bash
+./release.sh
+```
+
+1. It refuses, naming the reason, unless the checkout is on `main`, has no uncommitted or
+   untracked file, and matches `origin`'s `main`, which it asks `origin` for directly.
+2. It prints the commits since the last version tag and a summary of the diff, then asks
+   for the new version: three numbers (`1.2.3`), above the last release.
+3. It asks once more. Anything but `y` makes nothing.
+4. It signs the tag `v<version>` with git's own signing key (`user.signingkey`), with the
+   change list as its message, and checks it with `git verify-tag`. A tag git can't verify
+   is dropped and never pushed.
+5. It pushes the tag, then makes a GitHub Release from it with the same change list (`gh`).
+
+The signed tag is the release. The GitHub Release is only a page for the change list: when
+making it fails, the script says so with the command to make it, and the pushed tag stays.
+Nothing is built or uploaded, since og runs from its source and its pins
+([Appendix: ogun's Python](appendix/ogun-python.md)).
+
+Before a release, run the [end-to-end test](#end-to-end). To check a release you fetched,
+`git verify-tag v<version>` against a signers file you trust; a merge to `main` that no
+signed tag covers yet is not a release.
+
+`tests/sh/release.test.sh` drives the script in a scratch repo, with a throwaway key and a
+stand-in for `gh`.
+
 ## End to end
 
 Docker Sandboxes runs each sandbox as a VM on the Mac, mounting the Mac's own paths, and
