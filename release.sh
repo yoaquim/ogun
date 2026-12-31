@@ -49,13 +49,18 @@ host_of() {
     echo "${at%%:*}"
 }
 
-# target_of <url> — the repository as gh takes it: host/owner/repo when the URL names a
-# real host (one with a dot), owner/repo alone for an alias or a folder
+# target_of <url> — the repository as gh takes it: host/owner/repo for a host gh is signed
+# in to, and owner/repo alone otherwise, which gh reads as its own default host: for
+# github.com itself, an ssh host alias (github.com-work is one), or a folder
 target_of() {
     local repo host
     repo=$(repo_of "$1") || return 1
     host=$(host_of "$1")
-    if [[ "$host" == *.* ]]; then echo "$host/$repo"; else echo "$repo"; fi
+    if [[ -n "$host" && "$host" != github.com ]] && gh auth status --hostname "$host" >/dev/null 2>&1; then
+        echo "$host/$repo"
+    else
+        echo "$repo"
+    fi
 }
 
 # place_of <url> — host and owner/repo together, to tell one repository from another

@@ -22,6 +22,8 @@ echo "t@t $(cat "$F/key.pub")" > "$F/signers"
 echo "t@t $(cat "$F/other.pub")" > "$F/strangers"
 cat > "$F/stub/gh" <<'EOF'
 #!/usr/bin/env bash
+# asked whether it is signed in to a host: only to the one GH_KNOWS names, and not logged
+if [[ "$1 $2 $3" == "auth status --hostname" ]]; then [[ "$4" == "${GH_KNOWS:-}" ]]; exit; fi
 { printf 'gh'; printf ' [%s]' "$@"; echo; } >> "$F/gh.log"
 exit "${GH_RC:-0}"
 EOF
@@ -155,10 +157,13 @@ expect_cmd 0 "the host is read from each form too, without the name, the secret 
   hosts github.com https://github.com/acme/widgets.git git@github.com:acme/widgets ssh://git@github.com:22/acme/widgets https://someone:secret@github.com/acme/widgets
 expect_cmd 0 "…an ssh host alias is its own host, and a folder has none" \
   bash -c '. "$F/repo_of.sh"; [[ "$(host_of work:acme/widgets.git)" == work && -z "$(host_of /srv/acme/widgets.git)" ]]'
-expect_cmd 0 "gh is given the host with owner/repo when the URL names a real one, and owner/repo alone for an alias or a folder" \
-  bash -c '. "$F/repo_of.sh"; [[ "$(target_of https://git.corp.example/acme/widgets.git)" == git.corp.example/acme/widgets \
-             && "$(target_of git@github.com:acme/widgets.git)" == github.com/acme/widgets \
-             && "$(target_of work:acme/widgets.git)" == acme/widgets && "$(target_of /srv/acme/widgets.git)" == acme/widgets ]]'
+expect_cmd 0 "gh is given the host with owner/repo only for a host gh itself is signed in to, other than github.com" \
+  env PATH="$F/stub:$PATH" GH_KNOWS=git.corp.example bash -c '. "$F/repo_of.sh"
+    [[ "$(target_of https://git.corp.example/acme/widgets.git)" == git.corp.example/acme/widgets \
+       && "$(target_of git@github.com:acme/widgets.git)" == acme/widgets && "$(GH_KNOWS=github.com target_of git@github.com:acme/widgets.git)" == acme/widgets ]]'
+expect_cmd 0 "…and owner/repo alone for an ssh host alias, one with a dot in it too, a host gh doesn't know, or a folder" \
+  env PATH="$F/stub:$PATH" bash -c '. "$F/repo_of.sh"; for u in work:acme/widgets.git git@github.com-work:acme/widgets.git \
+      https://git.corp.example/acme/widgets.git /srv/acme/widgets.git; do [[ "$(target_of "$u")" == acme/widgets ]] || exit 1; done; ! grep -qs auth "$F/gh.log"'
 expect_cmd 0 "only the tag asked about is pushed, even when git is set to push every tag it can (push.followTags)" \
   bash -c 'w="$F/work"; git -C "$w" config push.followTags true && git -C "$w" tag -a mine -m mine && commit "Again" \
            && git -C "$w" push -q --no-follow-tags origin main && rel 0.3.0 y && there v0.3.0 && ! there mine'
