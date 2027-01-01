@@ -122,6 +122,16 @@ def test_lines_that_arent_entries_are_skipped_and_said(og, ex):
     assert code == 0 and [e["text"] for e in json.loads(out)] == ["ok"] and "5 lines" in err
 
 
+def test_dates_past_now_dont_hide_the_other_journals(og, ex):
+    def at(seconds):
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + seconds))
+    put(ex, "fern", (at(0), "now"), (at(3600), "a clock a little ahead"))
+    put(ex, "cub", *[("9999-01-01T00:00:00Z", "ever newest")] * 19, (at(2 * 86400), "in two days"))
+    code, out, err = og("journal", "--json")
+    assert code == 0 and [e["text"] for e in json.loads(out)] == ["now", "a clock a little ahead"]
+    assert "cub's journal has 20 lines" in err
+
+
 def odd(field, value) -> str:
     """An entry's line with one field's value as given, in JSON."""
     entry = {"t": "2026-12-01T10:00:00Z", "repo": "r", "session": "s", "text": "odd"}

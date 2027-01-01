@@ -109,6 +109,19 @@ def test_read_shows_this_sandboxs_own_entries_newest_last(cub):
     assert "one" not in out and out.index("two") < out.index("three")
 
 
+@pytest.mark.parametrize("arg", ["write", "today was fine"])
+def test_an_unknown_word_is_refused_and_says_nothing_was_written(cub, arg):
+    p = cub.run(arg, text="hello")
+    assert p.returncode == 1 and arg in p.stderr and "nothing was written" in p.stderr and p.stdout == ""
+    assert cub.entries() == []
+
+
+@pytest.mark.parametrize("arg", ["help", "-h", "--help"])
+def test_help_is_the_invitation(cub, arg):
+    p = cub.run(arg)
+    assert p.returncode == 0 and "You have a journal." in p.stdout
+
+
 def test_an_entry_after_a_write_cut_short_is_kept(cub, monkeypatch):
     cub.run(text="one")
     with cub.file.open("a") as f:

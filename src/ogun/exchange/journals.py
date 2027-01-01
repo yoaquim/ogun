@@ -95,7 +95,9 @@ def _entry(name: str, line: bytes) -> dict | None:
         return None
     # only what's already a string: str() of a value nested deep enough raises
     t, text, repo, session = (v if isinstance(v := e.get(k), str) else "" for k in ("t", "text", "repo", "session"))
-    if epoch(t) is None or not isinstance(e.get("text"), str):
+    at = epoch(t)
+    # a date well past now would stay the newest for good and keep the others' out of the feed
+    if at is None or at > time.time() + 86400 or not isinstance(e.get("text"), str):
         return None
     return {"t": t, "sandbox": name, "repo": repo[:200], "session": session[:200],
             "text": text if len(text) <= ENTRY_MAX else text[:ENTRY_MAX] + "… (cut)"}

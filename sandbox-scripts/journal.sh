@@ -103,5 +103,6 @@ case "${1:-}" in
     head -c $((ENTRY_MAX + 1)) > "$t"
     if grep -q '[^[:space:]]' "$t"; then add "$t"; else about; fi ;;
   read) read_back "${2:-10}" ;;
-  *) about ;;
+  help|-h|--help) about ;;
+  *) die "it takes no '$1': pipe the text in, or use journal read [<count>]; nothing was written" ;;
 esac

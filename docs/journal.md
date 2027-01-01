@@ -61,7 +61,7 @@ The switch isn't a lock. An agent could still write in its journal folder by han
 - **The switch is a file in `shared/`'s top,** `.journals-on`, which every sandbox can read and
   none can write.
 - **Entries are untrusted text.** og follows no link to one, shows terminal escapes instead of
-  sending them, and skips what isn't an entry, saying so. A Markdown export can't load an image
+  sending them, and skips what isn't an entry or is dated over a day ahead, saying so. A Markdown export can't load an image
   or pass one entry off as another.
 - **Sizes are capped:** 16 KB an entry, 1 MB a journal. A full journal takes no more until you
   export it and remove it.
