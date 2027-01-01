@@ -37,8 +37,19 @@ within() { if command -v timeout >/dev/null; then timeout "$@"; else shift; "$@"
 export GIT_TERMINAL_PROMPT=0 GIT_NO_LAZY_FETCH=1
 # A remote inside this sandbox, a folder or a server, goes away with it, so it saves nothing.
 self=$(hostname 2>/dev/null | tr "[:upper:]" "[:lower:]")
-# at <checkout> <url>: where it is: a folder's path, "here" for a server known to be in this
-# sandbox, "github", else "away". A path is told from a host as git tells them
+# nowhere <checkout> <path>: a path that is no folder. One that leads to nothing is "away": a
+# folder not mounted here, or a word put as the push address so nothing is pushed. Git may
+# still find a repository by it, which is "here": x for x.git, a bundle, %20 for a space, ~
+nowhere() {
+  local p
+  case "$2" in *%*|"~"*) echo here; return ;; esac
+  for p in "$2" "$2.git" "$2.bundle"; do
+    (cd "$1" && [ -e "$p" ]) && { echo here; return; }
+  done
+  echo away
+}
+# at <checkout> <url>: where it is: a folder's path, "here" for anything else known to be in
+# this sandbox, "github", else "away". A path is told from a host as git tells them
 at() {
   local u=$2 h
   case "$u" in
@@ -47,7 +58,7 @@ at() {
     *://*) h=${u#*://}; h=${h%%/*} ;;
     *) h=${u%%/*}; case "$h" in *:*) ;; *) h="" ;; esac ;;
   esac
-  if [ -z "$h" ]; then (cd "$1" && cd -- "$u" 2>/dev/null && pwd -P) || echo here; return; fi
+  if [ -z "$h" ]; then (cd "$1" && cd -- "$u" 2>/dev/null && pwd -P) || nowhere "$1" "$u"; return; fi
   h=$(tr "[:upper:]" "[:lower:]" <<< "${h##*@}")
   case "$h" in
     github.com|github.com:*) echo github ;;
@@ -73,7 +84,7 @@ tracked() {
 # ask <checkout>: what its remotes' branches and pull requests end at: <commit> <remote>
 # <ref>. Only GitHub is asked, and the host's folders: a server anywhere else may be in this
 # sandbox too, under an address that doesn't say so. For a folder in this sandbox, what
-# that one's own remotes have: <commit> .
+# that one's own remotes have: <commit> . (every commit, as a copy may lack the newest)
 ask() {
   git -C "$1" remote | while IFS= read -r m; do
     [ "$SECONDS" -lt 40 ] || break
@@ -83,7 +94,7 @@ ask() {
         awk -v m="$m" '{ print $1, m, $2 }'
     elif [ "${w#/}" != "$w" ] && [ -z "${2:-}" ]; then
       tracked "$w"
-      { git -C "$w" rev-parse "${tracking[@]}" 2>/dev/null; ask "$w" once; } | awk 'NF { print $1, "." }'
+      { git -C "$w" rev-list "${tracking[@]}" 2>/dev/null; ask "$w" once; } | awk 'NF { print $1, "." }'
     fi
   done
 }

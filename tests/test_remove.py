@@ -655,6 +655,55 @@ def test_a_push_that_went_to_a_folder_in_the_sandbox_saves_nothing(merged, tmp_p
     assert "/roots/repo: 1 unpushed commit(s) on main, newest " in run("--stopped")
 
 
+@pytest.mark.parametrize("name", ["second.git", "second.bundle", "a second", "second"])
+def test_a_folder_in_the_sandbox_saves_nothing_however_git_finds_it(merged, tmp_path, monkeypatch, name):
+    """Git takes x for x.git, a bundle for a repository, %20 for a space and ~ for home."""
+    run, r, _, git = merged
+    commit(git, r, "x")
+    at = tmp_path / name
+    if name == "second.bundle":
+        git("bundle", "create", "-q", str(at), "main")
+    else:
+        subprocess.run(["git", "clone", "-q", "--bare", str(r), str(at)], check=True)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    url = {"second.git": str(tmp_path / "second"), "second.bundle": str(at),
+           "a second": f"file://{tmp_path}/a%20second", "second": "~/second"}[name]
+    git("remote", "add", "second", url)
+    git("fetch", "-q", "second")
+    assert "/roots/repo: 1 unpushed commit(s) on main, newest " in run("--stopped")
+
+
+@pytest.mark.parametrize("gone", ["push address", "folder"])
+def test_what_was_fetched_counts_though_the_remotes_path_leads_nowhere(probe, tmp_path, gone):
+    """A push address set to a word so nothing is pushed, or a folder that isn't mounted here."""
+    run, r, _, git = probe
+    origin = tmp_path / "origin.git"
+    if gone == "push address":
+        git("remote", "set-url", "origin", f"git.example:{origin}")
+        git("remote", "set-url", "--push", "origin", "no_push")
+    else:
+        git("remote", "set-url", "origin", str(tmp_path / "not-mounted"))
+    assert run("--stopped") == ""
+    commit(git, r, "x")
+    assert "/roots/repo: 1 unpushed commit(s) on main, newest " in run("--stopped")
+
+
+def test_a_copy_behind_its_original_is_saved_by_what_the_original_has(probe, tmp_path):
+    run, r, _, git = probe
+    copy, other = r.parent / "copy", tmp_path / "other"
+    subprocess.run(["git", "clone", "-q", str(r), str(copy)], check=True)
+    subprocess.run(["git", "clone", "-q", str(tmp_path / "origin.git"), str(other)], check=True)
+    commit(git, other, "theirs")
+    git("push", "-q", "origin", "main", at=other)
+    git("pull", "-q", "origin", "main")
+    git("push", "-q", "origin", "--delete", "r1")   # only main's newer end is left to ask for
+    git("fetch", "-q", "--prune", "origin")
+    assert run("--stopped") == ""
+    commit(git, copy, "x")
+    out = run("--stopped")
+    assert "/roots/copy: 1 unpushed commit(s) on main, newest " in out and "/roots/repo:" not in out
+
+
 def test_a_copy_made_in_the_sandbox_is_judged_by_what_its_original_has_saved(merged):
     run, r, wt, git = merged
     copy = r.parent / "copy"
