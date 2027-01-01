@@ -74,9 +74,9 @@ def box_rm(name: str, b: Path | None = None, say: bool = True) -> str:
 
 def leftovers(name: str) -> bool:
     """Anything og keeps for a sandbox on this Mac: its folder in the exchange, its
-    create record. A sandbox sbx doesn't know with neither was never one, or is gone
+    record. A sandbox sbx doesn't know with neither was never one, or is gone
     already, fully."""
-    return box(name) is not None or (len(name) <= 61 and records.record_file(name).exists())
+    return box(name) is not None or os.path.lexists(records.record_file(name))
 
 
 def alive(pid: str) -> bool:

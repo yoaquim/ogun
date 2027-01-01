@@ -563,8 +563,10 @@ def test_the_owner_gate_holds_for_egress(web, owner, where):
     assert no_allow(s.calls)
 
 
-def test_a_sandbox_with_no_create_record_changes_nothing_and_says_so_with_an_og_fix(web, capfd):
-    _, calls = sync(web, [{"hosts": ["api.example.com"]}], rec=False)
+@pytest.mark.parametrize("rec", [False, {"sandbox": "box", "minimal": True, "token": {"owner": "personal", "item": "i"}}],
+                         ids=["none", "minimal"])
+def test_a_sandbox_with_no_create_record_changes_nothing_and_says_so_with_an_og_fix(web, capfd, rec):
+    _, calls = sync(web, [{"hosts": ["api.example.com"]}], rec=rec)
     out = "".join(capfd.readouterr())
     assert no_allow(calls)
     assert "has no create record of og's (made outside og?)" in out and "og allow box api.example.com --read-only" in out

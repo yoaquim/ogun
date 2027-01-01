@@ -497,7 +497,14 @@ def test_no_grants_no_sbx_call_at_all(world, fakes):
 
 # ── giving: applied only where it can be recorded, taken back if recording fails ──
 
-def test_a_sandbox_with_no_create_record_gets_no_grant(world, fakes, capfd):
+@pytest.fixture(params=["none", "minimal"])
+def no_create_record(request, world):
+    """sb1 as plain sbx makes it: no record, or the one its token alone gave it."""
+    if request.param == "minimal":
+        records.record_token("sb1", "personal", "github-pat-personal-home")
+
+
+def test_a_sandbox_with_no_create_record_gets_no_grant(world, fakes, capfd, no_create_record):
     s = stub(fakes)
     assert not grants.give("sb1", [ORDERS])
     assert not set_customs(s.calls)
@@ -598,7 +605,7 @@ def test_an_attach_finding_the_grant_already_registered_records_it_and_registers
     assert rec_envs() == ["TYPE_KEY", "ORDERS_API_KEY"]
 
 
-def test_a_sandbox_with_no_create_record_is_left_alone_says_so_and_asks_nothing(world, fakes, terminal, capfd):
+def test_a_sandbox_with_no_create_record_is_left_alone_says_so_and_asks_nothing(world, fakes, terminal, capfd, no_create_record):
     s = stub(fakes)
     terminal("y")
     grants.catch_up("sb1", world.dir("personal/orders"))

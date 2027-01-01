@@ -13,9 +13,7 @@ A grant travels as one line, scope TAB env TAB hosts TAB item TAB field, as the
 reader prints it; an approval is that line and its vault. It decides who gets
 a secret, so a change here deserves a secrets review."""
 
-from pathlib import Path
-
-from ogun.core import files, log, naming, paths, records, sbx
+from ogun.core import log, naming, paths, records, sbx
 from ogun.secrets import approval, sandboxenv
 
 
@@ -30,7 +28,6 @@ def egress_drop(sb: str, also: list[str], hosts: list[str]) -> None:
     registry's egress) or the caller still needs (also: a grant applied in the
     same batch, not recorded yet). og can't tell a hand-made `og allow` for a
     host from a grant's, so each removal is said, with how to restore it."""
-    rec = records.record_file(sb)
     r = records.read_record(sb)
     # a registry grant keeps the whole host only if it writes: one that reads only
     # must not inherit the secret's every-method allow
@@ -48,8 +45,8 @@ def egress_drop(sb: str, also: list[str], hosts: list[str]) -> None:
             r = records.read_record(sb)
             if any(isinstance(e, dict) and e.get("host") == h for e in _list(r, "registry_egress")):
                 try:
-                    r["registry_egress"] = [e for e in r["registry_egress"] if not (isinstance(e, dict) and e.get("host") == h)]
-                    files.write_json(rec, r, private=True)
+                    records.update(sb, registry_egress=[e for e in r["registry_egress"]
+                                                        if not (isinstance(e, dict) and e.get("host") == h)])
                 except OSError:
                     log.warn(f"  {log.WARNING} {h}: reading it may not come back by itself; allow it again:", err=True,
                              fix=log.cmd(f"og allow {sb} {h} --read-only"))
@@ -148,7 +145,6 @@ def facts(name: str, applied: list[str], revoked: list[tuple[str, str]] = ()) ->
     if not naming.name_ok(name):
         return False
     try:
-        rec = records.record_file(name)
         r = records.read_record(name)
         if r is None:
             raise ValueError("no readable record")
@@ -164,8 +160,7 @@ def facts(name: str, applied: list[str], revoked: list[tuple[str, str]] = ()) ->
                     have[at[0]] = new
                 else:
                     have.append(new)
-        r["secrets"] = have
-        files.write_json(rec, r, private=True)
+        records.update(name, secrets=have)
     except (OSError, ValueError, AttributeError, TypeError):
         log.warn(f"  {log.WARNING} could not record this sandbox's secret grants", err=True)
         return False
@@ -194,15 +189,15 @@ def catch_up(sb: str, ws: str) -> None:
     nothing is known, so nothing is applied."""
     if not ws or not naming.name_ok(sb):
         return
-    rec, vault = records.record_file(sb), approval.grants_vault()
+    vault = approval.grants_vault()
     # first: with no record nothing is known, so nothing is asked about either
-    if not rec.is_file():
+    if not records.has_create_record(sb):
         if approval.grants(ws, quiet=True):
             log.warn(f"  {log.WARNING} {sb} has no create record, so its secret grants can't be checked — "
                      "recreate it, or og pass by hand", err=True)
         return
     # a grant the record holds that the registry no longer gives: still live in the proxy, so revoke it
-    stale(sb, ws, rec)
+    stale(sb, ws)
     want = approval.approved(ws)
     if not want:
         return
@@ -225,7 +220,7 @@ def catch_up(sb: str, ws: str) -> None:
         log.warn(f"  {log.WARNING} not every secret grant was applied (above)", err=True)
 
 
-def stale(sb: str, ws: str, rec: Path) -> None:
+def stale(sb: str, ws: str) -> None:
     """Each grant the record shows that the registry no longer gives this
     workspace (removed, narrowed, moved to another owner, its source changed) is
     revoked, leaves the record, and its egress goes, unless a kept grant or the
@@ -306,7 +301,7 @@ def give(sb: str, want: list[str]) -> bool:
     can't take the grants just applied: they are taken back."""
     if not want:
         return True
-    if not records.record_file(sb).is_file():
+    if not records.has_create_record(sb):
         log.warn(f"  {log.WARNING} {sb} has no create record, so its secret grants weren't applied "
                  "(they couldn't be tracked) — recreate it, or og pass by hand", err=True)
         return False

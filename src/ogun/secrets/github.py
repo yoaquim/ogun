@@ -10,7 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ogun.core import log, paths, sbx, settings
+from ogun.core import log, paths, records, sbx, settings
 
 
 def vault() -> str:
@@ -194,28 +194,12 @@ def attach_owner(ws: str, have: str) -> str:
     return org
 
 
-def records_dir() -> Path:
-    """Where og keeps each sandbox's token record and each owner's token expiry."""
-    return paths.state_dir() / "tokens"
-
-
-def _record(name: str, kind: str) -> Path:
-    return records_dir() / f"{name}.{kind}"
-
-
-def _recorded(name: str, kind: str) -> str:
-    try:
-        return _record(name, kind).read_text().strip()
-    except OSError:
-        return ""
-
-
 def token_owner(name: str) -> str:
-    return _recorded(name, "owner")
+    return records.token(name)[0]
 
 
 def token_item(name: str) -> str:
-    return _recorded(name, "item")
+    return records.token(name)[1]
 
 
 def has_token(name: str) -> bool:
@@ -236,6 +220,12 @@ def set_token(name: str, org: str, it: str = "") -> bool:
     cands = [it] if it else items(org)
     if not cands:
         log.err("og: no org given")
+        return False
+    f = records.record_file(name)
+    if records.unreadable(name):
+        # a token whose owner og can't note is one the next attach can't check
+        log.err(f"og: can't read {log.path(f)}, {name}'s record, so og couldn't note whose token it holds and set none; "
+                "mend that file or delete it, then try again")
         return False
     # an empty read (cancelled prompt, no terminal, no such item) must fail HERE
     # with its cause: passed on, sbx prompts "Enter secret:" and reads nothing
@@ -264,19 +254,26 @@ def set_token(name: str, org: str, it: str = "") -> bool:
     # which owner this sandbox holds AND which item filled it: if the profile is
     # corrected later, the same owner resolves to a different item and the
     # token must be replaced (attach compares this record)
-    _record(name, "owner").parent.mkdir(parents=True, exist_ok=True)
-    _record(name, "owner").write_text(org + "\n")
-    _record(name, "item").write_text(used + "\n")
+    try:
+        records.record_token(name, org, used)
+    except OSError as e:
+        log.err(f"og: {name} has {org}'s token now, but og couldn't record that in {log.path(f)} ({e.strerror or e}), so its "
+                "next attach may not replace it; once that's fixed, set it again:", fix=log.cmd(f"og {name} --item {used}"))
+        return False
     record_expiry(org, tok)
     return True
 
 
 # ── when a token dies ──
 
+def expiry_dir() -> Path:
+    return paths.state_dir() / "tokens"
+
+
 def expiry_file(owner: str) -> Path:
     """Where the owner's token's expiry date is kept, for warnings(): og token
     writes it when it saves a new token, and record_expiry() whenever og reads one."""
-    return records_dir() / f"github-{owner}.expires"
+    return expiry_dir() / f"github-{owner}.expires"
 
 
 def record_expiry(owner: str, tok: str) -> None:
@@ -313,7 +310,7 @@ def warnings() -> None:
     which sbx hands every sandbox ahead of its own token, so each sandbox's
     token is the only one."""
     today = datetime.date.today()
-    found = {f.name: f for f in records_dir().glob("github-*.expires")}
+    found = {f.name: f for f in expiry_dir().glob("github-*.expires")}
     for _, f in sorted(found.items()):
         which = f.name[len("github-"):-len(".expires")]
         try:

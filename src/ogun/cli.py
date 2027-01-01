@@ -13,7 +13,7 @@ import sys
 import typer
 
 from ogun import help, mcp, ship
-from ogun.core import boxes, changes, config, log, paths, registry, settings
+from ogun.core import boxes, changes, config, log, paths, records, registry, settings
 from ogun.exchange import folders, give, journalcmd, scan, take, tidy
 from ogun.net import allow, netcmd, policy
 from ogun.sandbox import create, health, login, remove, sandboxes, session, template
@@ -223,10 +223,12 @@ def _main() -> None:
         if ("--help" in asks or "-h" in asks) and head[0] != "help":
             _USAGE[head[0]](err=False)   # help is help, never a removal or a grant
             sys.exit(0)
+        records.fold_notes()
         sys.exit(_RAW_CMDS[head[0]](rest))
     if head[:1] == ["internal"]:
         app(args=_verbosity(head, anywhere=True), prog_name="og")
     elif head[:1] in (["--help"], ["-h"]):
         help.page()
     else:
+        records.fold_notes()
         sys.exit(bare.up(head))   # a bare og: create or attach (bare.py)

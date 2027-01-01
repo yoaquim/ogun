@@ -5,7 +5,7 @@ import os
 import sys
 from pathlib import Path
 
-from ogun.core import boxes, files, log, paths, records, registry, sbx
+from ogun.core import boxes, log, paths, records, registry, sbx
 from ogun.net import ruletable
 
 
@@ -76,9 +76,8 @@ def egress_sync(sb: str, d: str, say: bool = True, cmd: str = "") -> bool:
         for h in new:
             g = want[h]
             have[h] = {"host": h, "write": g["write"], "for": g["for"], "scope": g["scope"]}
-        rec["registry_egress"] = sorted(have.values(), key=lambda e: e["host"])
         try:
-            files.write_json(f, rec, private=True)
+            records.update(sb, registry_egress=sorted(have.values(), key=lambda e: e["host"]))
         except OSError:
             log.warn(f"  {log.WARNING} couldn't save {sb}'s record in {log.path(f.parent)}, so nothing new was allowed — try again:", err=True,
                      fix=log.cmd("og policy"))
@@ -86,9 +85,8 @@ def egress_sync(sb: str, d: str, say: bool = True, cmd: str = "") -> bool:
     for h in allow_new(sb, new, want, say):
         good = False
         del have[h]
-    rec["registry_egress"] = sorted(have.values(), key=lambda e: e["host"])
     try:
-        files.write_json(f, rec, private=True)
+        records.update(sb, registry_egress=sorted(have.values(), key=lambda e: e["host"]))
     except OSError:
         # the record then errs closed: a host removed above is still on it (the next
         # sync drops it, finding no rule), and one whose allow failed shows as allowed

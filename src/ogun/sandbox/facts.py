@@ -2,10 +2,9 @@
 og's state folder for og ls, attach and rm."""
 
 import datetime
-import os
 import re
 
-from ogun.core import files, naming, records
+from ogun.core import naming, records
 from ogun.sandbox import appa, choose
 
 # ── the record: what was decided for a sandbox, kept with it (0600, mounted nowhere) ──
@@ -49,15 +48,12 @@ def record(name: str, kind: str, ws: str, decision: dict | None, yaml: str, egre
         choose.skipped("could not record this sandbox's template and mounts: its .sbxenv.yaml names another sandbox")
         return False
     try:
-        out = records.record_file(name)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        os.chmod(out.parent, 0o700)
         rec = {"version": 1, "sandbox": name, "kind": kind,
                "created": datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
                "workspace": ws, "template": decision, "mounts": mounts(yaml), "egress": [x for x in egress if x],
                "links": [[a, r] for a, r in links],
                "secrets": []}   # filled by the secret grants once applied
-        files.write_json(out, rec, private=True)
+        records.create(name, rec)
     except OSError:
         choose.skipped("could not record this sandbox's template and mounts")
         return False
@@ -76,12 +72,7 @@ def record_appa(name: str) -> bool:
     """OpenAPPA in the sandbox's record, at the pinned version: attach then
     starts clappa (session.start)."""
     try:
-        f = records.record_file(name)
-        rec = records.read_record(name)
-        if rec is None:
-            return False
-        rec["appa"] = {"version": appa.lock("version")}
-        files.write_json(f, rec, private=True)
+        records.update(name, appa={"version": appa.lock("version")})
     except (OSError, ValueError, AttributeError, TypeError):
         return False
     return True

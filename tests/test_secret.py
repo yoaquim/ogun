@@ -10,7 +10,7 @@ import subprocess
 
 import pytest
 
-from ogun.core import paths
+from ogun.core import paths, records
 from ogun.secrets import secret
 
 LS = "NAME STATUS WORKSPACE\nfern running /x\n"
@@ -132,8 +132,7 @@ def test_a_github_address_in_any_shape_is_refused_with_the_command_that_replaces
 
 
 def test_the_github_refusal_names_the_owner_its_token_was_set_for(og, sbx, home):
-    (home / ".local/state/ogun/tokens").mkdir()
-    (home / ".local/state/ogun/tokens/fern.owner").write_text("acme\n")
+    records.record_token("fern", "acme", "github-pat-acme-desk")
     assert "og fern --org acme" in said(og("pass", "fern", "GH2", "github.com", "--item", "i"))
 
 

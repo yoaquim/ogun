@@ -1,6 +1,7 @@
 """`og rm`, and --if-clean, which removes a sandbox only when nothing would be lost.
 The one removal path (rm_clean) is also what a failed create and an attach's --rm run."""
 
+import os
 import re
 import subprocess
 
@@ -12,12 +13,14 @@ PROBE = paths.SCRIPTS / "unsafe-probe.sh"
 
 
 def _record_rm(name: str) -> None:
-    """The create's record (template, mounts): it describes nothing once the
-    sandbox is gone."""
-    f = records.record_file(name)
-    if naming.name_chars(name) and len(name) <= 61 and f.exists():
-        f.unlink(missing_ok=True)
-        log.file("removed", f)
+    """Its record (template, mounts, whose token it held) describes nothing once
+    the sandbox is gone, nor does a note of an earlier og's not folded into it."""
+    if not naming.name_chars(name):
+        return
+    for f in (records.record_file(name), *records.notes(name)):
+        if os.path.lexists(f):
+            f.unlink(missing_ok=True)
+            log.file("removed", f)
 
 
 def _names(listing: str) -> list[str]:
