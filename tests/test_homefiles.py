@@ -159,6 +159,28 @@ def test_with_no_record_a_workspace_that_may_be_cut_at_a_space_is_refused(box, h
     assert homefiles.copy("box", cub) and texts(box) == {".npmrc": "cub\n"}
 
 
+def test_a_file_beside_the_repo_leaves_its_path_clear(box, put, cub):
+    put("repos/acme/cub/.npmrc", "cub\n")
+    Path(f"{cub} notes.txt").write_text("x\n")
+    assert homefiles.copy("box", cub) and texts(box) == {".npmrc": "cub\n"}
+
+
+def test_a_files_folder_thats_a_link_to_nothing_stops_the_copy(box, home, cub, capfd):
+    f = home / ".config/ogun/files"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.symlink_to(home / "moved-away")
+    refused(box, cub, capfd, "files is a link to nothing")
+
+
+def test_an_attach_stops_at_a_protected_key_og_cant_identify(box, home, cub, put, monkeypatch):
+    put("all/.npmrc")
+    (home / "mine").write_text("not a key\n")
+    monkeypatch.setenv("OG_PROTECTED_KEYS", str(home / "mine"))
+    with pytest.raises(settings.Unreadable, match="mine"):
+        session.upkeep("box", cub, existed=True)
+    assert not copies(box)
+
+
 def test_a_repo_the_registry_places_by_path_gets_its_owners_folder(box, home, registry, put):
     (home / "elsewhere/cub").mkdir(parents=True)
     registry({"cub": {"owner": "acme", "path": "~/elsewhere/cub"}})

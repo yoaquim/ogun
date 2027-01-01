@@ -125,7 +125,8 @@ def upkeep(sb: str, ws: str, existed: bool) -> None:
     guide for the agent, your files (homefiles), the provision command (what it sets up may
     have changed since its create), ssh after copied files, the remotes a restart put back, its push rules and egress as the registry says now, the
     docker relay, og ship's script, the journal command, and, on a sandbox that was already there, its MCP logins. Each
-    is best effort: a failure warns, and the session still starts."""
+    is best effort: a failure warns, and the session still starts. But with files to copy, a
+    protected_keys file og can't read or identify stops og here too (settings.Unreadable)."""
     why = folders.dirs(sb)
     if why:
         log.warn(f"  {log.WARNING} {why}", err=True)

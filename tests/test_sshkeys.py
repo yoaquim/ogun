@@ -346,6 +346,18 @@ def test_a_protected_file_og_finds_no_key_in_stops_og_an_empty_one_doesnt(ssh, k
         sshkeys.keys_check()
 
 
+def test_a_pub_og_cant_read_is_done_without(ssh, keys, pem, monkeypatch, capfd):
+    put(ssh, keys, "signer", as_="id")
+    (ssh / "signer.pub").chmod(0)
+    assert refused(capfd, f"is the key in {ssh}/signer")
+    shutil.copy(pem, ssh / "mine")
+    shutil.copy(f"{pem}.pub", ssh / "mine.pub")
+    (ssh / "mine.pub").chmod(0)
+    monkeypatch.setenv("OG_PROTECTED_KEYS", f"{ssh}/mine")
+    with pytest.raises(settings.Unreadable, match=r"mine.*\.pub"):
+        sshkeys.keys_check()
+
+
 def test_a_protected_path_that_isnt_a_full_path_stops_og_naming_it(ssh, monkeypatch):
     monkeypatch.setenv("OG_PROTECTED_KEYS", "signer")
     with pytest.raises(settings.Unreadable, match="protected_keys"):

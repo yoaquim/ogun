@@ -113,6 +113,7 @@ what's there into the sandbox's home and never mounts it. Where a file sits says
   key og can't tell from one: put it in a file of its own, with its `.pub` beside it.
 - **A stopped copy copies nothing**, and names the file. It stops a create before anything is
   made, and a `--sync`; on a plain attach it warns and the session still starts.
+  But a file `protected_keys` names that og can't read or identify stops an attach too.
 
 Files keep their permissions; an empty folder isn't copied. With a
 login key in the [ssh keys folder](sandboxes.md#ssh-no-agent-keys-on-purpose), a `.ssh/config` is

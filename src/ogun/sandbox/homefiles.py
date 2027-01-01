@@ -187,7 +187,7 @@ def _workspace(ws: str, sb: str) -> str:
     whole = (records.read_record(sb) or {}).get("workspace")
     if isinstance(whole, str) and (whole == ws or (ws and whole.startswith(ws + " "))):
         return whole
-    return "" if glob.glob(glob.escape(ws) + " *") else ws
+    return "" if any(os.path.isdir(d) for d in glob.glob(glob.escape(ws) + " *")) else ws
 
 
 def _not_appas(files: Found) -> Found:
@@ -205,8 +205,10 @@ def plan(ws: str, sb: str = "") -> dict[str, File]:
     """What goes into the home of sandbox sb (none: one not made yet), whose workspace is ws, by
     its path there; {} with no files folder. Raises Refused, and then none of it may go."""
     f = config.file("files")
-    if not f.exists():
+    if not os.path.lexists(f):
         return {}
+    if not f.exists():
+        raise Refused(f"{_name(f)} is a link to nothing, or to somewhere og may not look")
     if not f.is_dir():
         raise Refused(f"{_name(f)} isn't a folder")
     ws = _workspace(ws, sb)

@@ -9,6 +9,7 @@ guards:
   copy what's there, so a protected key (protected_keys) is refused, and so is a
   symlink (it could point at one)."""
 
+import contextlib
 import glob
 import os
 import re
@@ -201,7 +202,8 @@ def all_fps(f: str) -> tuple[set[str], bool]:
         k.write_bytes(rest)
         found, known = fps(str(k)) if rest.strip() else set(), not PRIVATE_KEY_RE.search(rest)
         if len(blocks) == 1 and os.path.isfile(f"{f}.pub"):
-            shutil.copyfile(f"{f}.pub", f"{k}.pub")
+            with contextlib.suppress(OSError):   # the private half may do without it
+                shutil.copyfile(f"{f}.pub", f"{k}.pub")
         for b in blocks:
             k.write_bytes(b)
             k.chmod(0o600)
