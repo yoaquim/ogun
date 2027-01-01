@@ -67,8 +67,11 @@ KEY_TYPE_RE = re.compile(r"(?:ssh-(?:ed25519|rsa|dss)|ecdsa-sha2-nistp(?:256|384
                          r"|sk-(?:ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com)(?:-cert-v01@openssh\.com)?")
 
 
-PRIVATE_KEY_RE = re.compile(rb"^-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----", re.M)
-PRIVATE_BLOCK_RE = re.compile(rb"^-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----.*?^-----END \1-----[^\n]*\n?", re.M | re.S)
+# a private key wherever it is in a file: a config file holds one indented, or on one line with \n
+# for its line ends. Its marker alone isn't one: what starts a key has to follow
+_PRIVATE = rb"-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----(?:\\[nr]|[^A-Za-z0-9])*(?:[A-Za-z0-9+/]{32}|Proc-Type:)"
+PRIVATE_KEY_RE = re.compile(_PRIVATE)
+PRIVATE_BLOCK_RE = re.compile(_PRIVATE + rb"(?:(?!-----BEGIN ).)*?-----END \1-----", re.S)
 
 
 def is_key_file(p: Path) -> bool:
@@ -159,21 +162,26 @@ def fps(f: str) -> set[str]:
     return out
 
 
+def _plain(block: bytes) -> bytes:
+    """A private key as ssh-keygen reads one: no indent, and real line ends."""
+    lines = block.replace(b"\\r", b"").replace(b"\\n", b"\n").splitlines()
+    return b"\n".join(x.strip() for x in lines) + b"\n"
+
+
 def all_fps(f: str) -> tuple[set[str], bool]:
     """The fingerprints of every key in a file, and whether each private one has any.
     ssh-keygen names only the first key of a file that starts with a private one, and passes
-    over a private one below a public one, so each is asked about apart from the rest. A .pub
+    over a private one below anything else, so each is asked about apart from the rest. A .pub
     beside the file speaks for its private key only when it holds one."""
     data = Path(f).read_bytes()
-    blocks = [m[0] for m in PRIVATE_BLOCK_RE.finditer(data)]
+    blocks = [_plain(m[0]) for m in PRIVATE_BLOCK_RE.finditer(data)]
+    if not blocks:
+        return fps(f), not PRIVATE_KEY_RE.search(data)
     rest = PRIVATE_BLOCK_RE.sub(b"", data)
-    if not blocks or (len(blocks) == 1 and not rest.strip()):
-        found = fps(f)
-        return found, bool(found) or not PRIVATE_KEY_RE.search(data)
     with tempfile.TemporaryDirectory() as t:
         k = Path(t, "k")
         k.write_bytes(rest)
-        found, known = fps(str(k)), not PRIVATE_KEY_RE.search(rest)
+        found, known = fps(str(k)) if rest.strip() else set(), not PRIVATE_KEY_RE.search(rest)
         if len(blocks) == 1 and os.path.isfile(f"{f}.pub"):
             shutil.copyfile(f"{f}.pub", f"{k}.pub")
         for b in blocks:
@@ -239,7 +247,10 @@ def barred(f: str, kept: dict[str, str]) -> str:
     from protected_fps), or a private key that could be one. "" when it may."""
     if not kept:
         return ""
-    found, known = all_fps(f)
+    try:
+        found, known = all_fps(f)
+    except OSError as e:
+        return f"can't be read ({e.strerror or e}), so it may hold a key protected_keys keeps out of sandboxes"
     for fp in sorted(found):
         if fp in kept:
             return f"{kept[fp]}, which protected_keys keeps out of sandboxes ({fp})"

@@ -273,6 +273,37 @@ def test_every_private_key_in_a_file_must_be_one_og_can_identify(ssh, keys, pem,
     assert refused(capfd, "can't identify")   # two: a .pub can't say which it's for
 
 
+HELD = {"indented in yaml": lambda k: "key: |\n" + "".join(f"    {x}\n" for x in k.splitlines()),
+        "on one line in json": lambda k: '{"key": "' + k.replace("\n", "\\n") + '"}\n',
+        "with a Mac's or a PC's line ends": lambda k: k.replace("\n", "\r\n"),
+        "below a line that only names the marker": lambda k: "# -----BEGIN OPENSSH PRIVATE KEY----- goes below\n" + k}
+
+
+@pytest.mark.parametrize("held", HELD.values(), ids=HELD)
+def test_a_private_key_inside_a_config_file_is_found(ssh, keys, pem, capfd, held):
+    f = ssh / "sandbox/config"
+    f.write_text(held((keys / "signer").read_text()))
+    assert refused(capfd, f"{f} is the key in {ssh}/signer")
+    f.write_text(held(pem.read_text()))
+    assert refused(capfd, "can't identify")
+    f.write_text(held((keys / "deploy").read_text()))
+    assert sshkeys.keys_check()
+
+
+def test_a_key_split_up_so_og_cant_read_it_is_refused_a_marker_with_no_key_isnt(ssh, keys, capfd):
+    f = ssh / "sandbox/script"
+    f.write_text("".join(f'  "{x}\\n" +\n' for x in (keys / "signer").read_text().splitlines()))
+    assert refused(capfd, "can't identify")
+    f.write_text("grep -q -- '-----BEGIN OPENSSH PRIVATE KEY-----' \"$f\" && echo '-----END OPENSSH PRIVATE KEY-----'\n")
+    assert sshkeys.keys_check()
+
+
+def test_a_file_in_the_folder_og_cant_read_is_refused_naming_it(ssh, keys, capfd):
+    put(ssh, keys, "deploy")
+    (ssh / "sandbox/deploy").chmod(0)
+    assert refused(capfd, f"{ssh}/sandbox/deploy can't be read")
+
+
 @pytest.mark.parametrize("before", ["deploy", None], ids=["another key", "a line of text"])
 def test_a_protected_files_key_is_protected_whatever_comes_before_it(ssh, keys, capfd, monkeypatch, before):
     top = (keys / before).read_bytes() if before else b"my signing key\n"
