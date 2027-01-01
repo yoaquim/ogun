@@ -7,7 +7,7 @@ from pathlib import Path
 
 from ogun import mcp
 from ogun.core import boxes, config, log, paths, sbx, settings
-from ogun.exchange import folders, scan
+from ogun.exchange import folders, journals, scan
 from ogun.net import baseline, egress, pushrules
 from ogun.sandbox import appa, guide, remove, sandboxes
 
@@ -106,11 +106,25 @@ def ship_script(sb: str) -> bool:
     return p.returncode == 0
 
 
+def journal(sb: str) -> bool:
+    """The journal command and its reminder's hook put in a sandbox that has a journal
+    folder, whether journals are on or off: a session reads its hooks when it starts, and
+    both look at the switch each time they run. A failure warns."""
+    if not journals.has(sb):
+        return True
+    p = sbx.run("exec", "-i", sb, "bash", "-c", (paths.SCRIPTS / "journal-install.sh").read_text(), "journal-install.sh",
+                journals.invitation(), input=(paths.SCRIPTS / "journal.sh").read_bytes(), wait="putting the journal command in place")
+    if p.returncode:
+        log.warn(f"  {log.WARNING} couldn't put the journal command in {sb}; the next attach tries again")
+        sbx.said(p)
+    return p.returncode == 0
+
+
 def upkeep(sb: str, ws: str, existed: bool) -> None:
     """What every attach refreshes before the session: the exchange folders, og's
     guide for the agent, the provision command (what it sets up may have changed
     since its create), the remotes a restart put back, its push rules and egress as the registry says now, the
-    docker relay, og ship's script, and, on a sandbox that was already there, its MCP logins. Each
+    docker relay, og ship's script, the journal command, and, on a sandbox that was already there, its MCP logins. Each
     is best effort: a failure warns, and the session still starts."""
     why = folders.dirs(sb)
     if why:
@@ -131,6 +145,7 @@ def upkeep(sb: str, ws: str, existed: bool) -> None:
                  "to set it up again, run:", fix=log.cmd(f"og {sb} --sync"))
         sbx.said(relay)
     ship_script(sb)
+    journal(sb)
     # after the config refresh: that exec has woken a stopped sandbox, and a load wants it running
     if existed and ws:
         mcp.refresh(sb, ws)

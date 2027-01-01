@@ -136,6 +136,8 @@ def env_yaml(name: str, d: str, box: Path, related: list[str] = (), marketplaces
     # root may hold '#' or quotes, which a plain scalar truncates or breaks on.
     exy = _yamlq(str(folders.exchange()))
     y += [f'  - path: "{exy}/inbox"', ro, f'  - path: "{exy}/shared"', ro, f'  - path: "{exy}/shared/{name}"',
+          # its journal, mounted in no other sandbox
+          f'  - path: "{exy}/journals/{name}"',
           f'  - path: "{_yamlq(str(box))}/out"',
           # this sandbox's PRIVATE inbox: host-written, read-only inside — files for
           # just this sandbox (og give <name>), so the broadcast inbox/ stays small

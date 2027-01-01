@@ -109,7 +109,7 @@ def case_conflict(name: str) -> str | None:
     case: on the Mac's filesystem `Acme` and `acme` are the same folder, so either
     sandbox could replace the other's files."""
     ex, low = exchange(), name.lower()
-    for parent in (ex / "shared", ex / "boxes"):
+    for parent in (ex / "shared", ex / "boxes", ex / "journals"):
         if not parent.is_dir():
             continue
         for d in parent.iterdir():
@@ -166,7 +166,7 @@ def drop_lock(path: Path) -> None:
 
 
 def dirs(name: str) -> str:
-    """A sandbox's shared/ folder and its box, made if missing. A name keeps the
+    """A sandbox's shared/ and journal folders and its box, made if missing. A name keeps the
     box it has, in any layout (a sandbox mounts its box's path from its create
     on); a new one gets boxes/<name>. "" when made, else why not: a name that
     isn't one og makes, or is reserved, is refused, as it becomes writable mount
@@ -192,7 +192,7 @@ def dirs(name: str) -> str:
         if other:
             return f"the exchange has a folder '{screen.shown(other)}' already, and this Mac's filesystem reads it as '{name}'"
         own = box(name) or ex / "boxes" / name
-        for d in (ex / "shared" / name, own / "out", own / "in"):
+        for d in (ex / "shared" / name, ex / "journals" / name, own / "out", own / "in"):
             try:
                 d.mkdir(parents=True, exist_ok=True)
             except OSError as e:

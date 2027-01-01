@@ -81,7 +81,7 @@ _og_name_chars() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; }
 # where a name goes, its subcommands and flags after — never the command list.
 # every command's name, as text: a Tab starts no program for it. The same list as
 # src/ogun/help.py's COMMANDS (tests/sh/shared-values.test.sh)
-_OG_COMP_CMDS="ls attach sh ports doctor login logout stop ssh rm net allow style skills policy log pass token give ship take scan tidy project mcp template help"
+_OG_COMP_CMDS="ls attach sh ports doctor login logout stop ssh rm net allow style skills policy log pass token give ship take scan tidy journal project mcp template help"
 _og_comp_cmds() { printf '%s\n' $_OG_COMP_CMDS; }
 # _og_dequote <word>: the word as typed, unquoted (with\ s, "with s, 'with s → with s):
 # what a file is named, which compgen and a name compare need
@@ -110,6 +110,8 @@ _og_comp_owners() {
     done
 }
 
+# every sandbox with a journal, a removed one's too
+_og_comp_journals() { local d; for d in "$_OG_D_EXCHANGE"/journals/*/; do [[ -d "$d" ]] && basename "$d"; done; }
 _og_comp_names() {
     [[ "${cur:-}" == -* ]] && return 0
     _og_dirs --known   # read already for any word but the command's (_og_complete_args)
@@ -180,6 +182,16 @@ _og_complete_args() {
             return ;;
         project:*) case "${COMP_WORDS[2]}" in ls) _og_comp_words --json ;; add) _og_comp_words --write ;; *) COMPREPLY=() ;; esac; return ;;
         ls:2) _og_comp_words --json; return ;;
+        journal:*)
+            case "$prev" in --format) _og_comp_words "md json"; return ;; --since|-n) COMPREPLY=(); return ;; esac
+            case "$COMP_CWORD:${COMP_WORDS[2]}" in
+                2:*) _og_comp_words "export rm on off status --since -n --json $(_og_comp_journals)" ;;
+                *:export) _og_comp_words "--since --format $(_og_comp_journals)" ;;
+                3:rm) _og_comp_words "$(_og_comp_journals)" ;;
+                *:rm|*:on|*:off|*:status) COMPREPLY=() ;;
+                *) _og_comp_words "--since -n --json" ;;
+            esac
+            return ;;
         tidy:2) _og_comp_words --rm; return ;;
         help:2) _og_comp_words "$(_og_comp_cmds)"; return ;;
         ship:2) _og_comp_words "$(_og_comp_names)"; return ;;
