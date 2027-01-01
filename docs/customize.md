@@ -116,8 +116,9 @@ what's there into the sandbox's home and never mounts it. Where a file sits says
 
 Files keep their permissions; an empty folder isn't copied. With a
 login key in the [ssh keys folder](sandboxes.md#ssh-no-agent-keys-on-purpose), a `.ssh/config` is
-left out, since og writes that file itself. After a copy with a git config or anything in `.ssh/`,
-ssh is set up again, so commit signing stays on.
+left out, since og writes that file itself. After a copy with `.config/git/config` or anything in
+`.ssh/`, ssh is set up again, so commit signing stays on. Git puts `~/.gitconfig` above both, so
+leave signing settings out of one you copy: they'd name a key the sandbox doesn't have.
 
 Keep secrets out of here too: a sandbox's agent can read whatever is copied in. They go through
 `og pass` ([Secrets](secrets.md)).

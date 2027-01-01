@@ -81,10 +81,6 @@ fi
 unexport
 [[ -s "$ca_dir/ca.crt" ]] && printf '%s\n' "$export_line" >> "$envf"
 
-if relay_running; then
-    echo "  ok the relay is running"
-    exit 0
-fi
 gw=$(gateway) || { echo "sandbox-docker: Docker isn't up — no bridge to relay from; attach again once it is" >&2; exit 1; }
 mkdir -p "$docker_dir"
 cfg="$docker_dir/config.json"
@@ -92,7 +88,12 @@ cfg="$docker_dir/config.json"
 t=$(jq --arg p "http://$gw:$port" \
     '.proxies.default = ((.proxies.default // {}) + {httpsProxy: $p, noProxy: "localhost,127.0.0.1,::1"})' "$cfg") \
     || { echo "sandbox-docker: $cfg is not JSON" >&2; exit 1; }
-printf '%s\n' "$t" > "$cfg"
+[[ "$t" == "$(cat "$cfg")" ]] || printf '%s\n' "$t" > "$cfg"
+# after the settings: a config.json copied in (og's files folder) replaces them while it runs
+if relay_running; then
+    echo "  ok the relay is running"
+    exit 0
+fi
 ( socat "TCP4-LISTEN:$port,bind=$gw,fork,reuseaddr" "TCP:$(upstream)" </dev/null >/dev/null 2>&1 & echo $! > "$pidf" )
 for _ in 1 2 3 4 5; do
     relay_running && { echo "  ok containers reach the internet through the relay on $gw:$port"; exit 0; }

@@ -367,6 +367,19 @@ def test_a_second_run_leaves_a_running_relay_alone(docker):
 
 
 @linux
+def test_a_docker_config_replaced_while_the_relay_runs_gets_its_proxy_back(docker):
+    run, _ = docker
+    h, _ = run()
+    first = pid(h)
+    cfg = h / ".docker/config.json"
+    cfg.write_text('{"auths":{"x":{}}}')
+    _, p = run(home=h)
+    now = json.loads(cfg.read_text())
+    assert p.returncode == 0 and pid(h) == first
+    assert now["auths"] == {"x": {}} and now["proxies"]["default"]["httpsProxy"] == "http://172.18.0.1:3128"
+
+
+@linux
 def test_a_stopped_relay_is_started_again(docker):
     run, _ = docker
     h, _ = run()

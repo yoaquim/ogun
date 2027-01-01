@@ -4,10 +4,9 @@
 # file when it has none. Sent by src/ogun/sandbox/homefiles.py.
 set -uo pipefail
 name="$HOME/.config/sbx/og-profile"
+rm -f "$name" || exit 1   # first: a link there would be written through
 if [[ -n "${1:-}" ]]; then
   mkdir -p "${name%/*}" && printf '%s\n' "$1" > "$name" || exit 1
-else
-  rm -f "$name" || exit 1
 fi
 # tar replaces a file or a link at a path rather than writing through it: what a link there
 # points at (a mounted file, one in a repo) isn't og's to change. -P: a folder reached through

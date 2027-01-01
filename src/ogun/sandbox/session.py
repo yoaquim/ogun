@@ -131,12 +131,12 @@ def upkeep(sb: str, ws: str, existed: bool) -> None:
         log.warn(f"  {log.WARNING} {why}", err=True)
     scan.scan(quiet=True)
     guide.write(sb)
-    homefiles.copy(sb, ws)
+    _, sent = homefiles.send(sb, ws)
     p = provision(sb)
     if p is not None and p.returncode:
         log.warn(f"  {log.WARNING} the provision command failed (provision), so the sandbox may be missing what it sets up; "
                  "to set it up again, run:", fix=log.cmd(f"og {sb} --sync"))
-    if homefiles.over_ssh(ws):   # not at every attach: it takes the keys away and puts them back, and another session may be using them
+    if homefiles.over_ssh(sent):   # not at every attach: it takes the keys away and puts them back, and another session may be using them
         base.ssh_keys(sb)
     if ws:
         https_remotes(sb, ws, say=False)

@@ -5,6 +5,7 @@ mounted, so a sandbox holds the files named for it and nothing that sits beside 
 What's sent is the bytes og checked, read once: the folder may be in a repo some sandbox
 can write to, so a file is never read again after its check."""
 
+import glob
 import io
 import os
 import shutil
@@ -12,16 +13,17 @@ import stat
 import tarfile
 import tempfile
 import time
+from collections.abc import Iterable
 from pathlib import Path
 from typing import NamedTuple
 
-from ogun.core import config, log, paths, sbx, settings
+from ogun.core import config, log, paths, records, sbx, settings
 from ogun.secrets import sshkeys
 
 SCRIPT = "copy-files.sh"
 ALL, REPOS = "all", "repos"
 SSH_CONFIG = ".ssh/config"
-SSH_WRITES = (".ssh", ".config/git/config")   # where sandbox-ssh.sh writes, under the home
+SSH, GIT_CONFIG = ".ssh/", ".config/git/config"   # where sandbox-ssh.sh writes, under the home
 JUNK = ".DS_Store"   # Finder leaves one in any folder it opens
 BESIDE = (ALL, REPOS, JUNK, ".git", ".gitignore", "README.md")   # what the folder's top may hold
 
@@ -159,23 +161,42 @@ def _own(f: Path, ws: str) -> Path | None:
     return f / REPOS / paths.org_from_path(ws) / os.path.basename(paths.real(ws)) if paths.placed(ws) else None
 
 
-def over_ssh(ws: str) -> bool:
-    """Whether a file for ws's sandbox may land on one og's ssh setup writes there."""
-    f = config.file("files")
-    return any(os.path.lexists(top / p) for top in (f / ALL, _own(f, ws)) if top for p in SSH_WRITES)
+def _own_ssh_config(sb: str) -> bool:
+    """Whether og's ssh setup writes ~/.ssh/config in the sandbox: the keys folder holds a key
+    to log in with, and was there to mount when the sandbox was made. One with no record of
+    its mounts, or not made yet, is taken to have it."""
+    if not sshkeys.login_key():
+        return False
+    mounts = (records.read_record(sb) or {}).get("mounts") if sb else None
+    return not isinstance(mounts, list) or any(isinstance(m, dict) and m.get("path") == sshkeys.keys_dir() for m in mounts)
 
 
-def plan(ws: str) -> dict[str, File]:
-    """What goes into the home of a sandbox whose workspace is ws, by its path there; {} with
-    no files folder. Raises Refused, and then none of it may go."""
+def over_ssh(sent: Iterable[str]) -> bool:
+    """Whether a file sent landed where og's ssh setup writes."""
+    return any(x == GIT_CONFIG or x.startswith(SSH) for x in sent)
+
+
+def _workspace(ws: str, sb: str) -> str:
+    """ws whole, "" when og can't tell: sbx.workspace cuts a path short at a space, which the
+    record of sandbox sb settles. With no record, a folder ws could be cut from leaves it open."""
+    if not sb:
+        return ws
+    whole = (records.read_record(sb) or {}).get("workspace")
+    if isinstance(whole, str) and (whole == ws or (ws and whole.startswith(ws + " "))):
+        return whole
+    return "" if glob.glob(glob.escape(ws) + " *") else ws
+
+
+def plan(ws: str, sb: str = "") -> dict[str, File]:
+    """What goes into the home of sandbox sb (none: one not made yet), whose workspace is ws, by
+    its path there; {} with no files folder. Raises Refused, and then none of it may go."""
     f = config.file("files")
     if not f.exists():
         return {}
     if not f.is_dir():
         raise Refused(f"{_name(f)} isn't a folder")
-    # all/ alone would put everyone's file over the repo's own. Not a folder: sbx.workspace cuts
-    # a path short at a space
-    if not os.path.isdir(ws):
+    ws = _workspace(ws, sb)
+    if not os.path.isdir(ws):   # all/ alone would put everyone's file over the repo's own
         raise Refused("og can't tell which repo this sandbox is for, so not which files it gets")
     root = os.path.realpath(f)
     own = _own(f, ws)
@@ -188,7 +209,7 @@ def plan(ws: str) -> dict[str, File]:
         # the repo's own wins outright: where one has a file and the other a folder, both can't land
         files = {r: x for r, x in files.items() if not (r == rel or r.startswith(rel + "/") or rel.startswith(r + "/"))}
         files[rel] = got
-    if SSH_CONFIG in files and sshkeys.login_key():
+    if SSH_CONFIG in files and _own_ssh_config(sb):
         # og's ssh setup would set it aside and write its own, one more copy at every attach
         named, _ = files.pop(SSH_CONFIG)
         config.once(f"files {SSH_CONFIG}", f"{_name(named)} isn't copied: og writes that file itself, for the keys in {_name(sshkeys.keys_dir())}")
@@ -218,11 +239,17 @@ def archive(files: dict[str, File]) -> bytes:
 
 
 def copy(sb: str, ws: str, say: bool = False) -> bool:
+    """send, when only whether it all landed matters."""
+    return send(sb, ws, say)[0]
+
+
+def send(sb: str, ws: str, say: bool = False) -> tuple[bool, list[str]]:
     """The files put in the sandbox's home, and this Mac's profile name in
     ~/.config/sbx/og-profile there, which goes in even when the files are refused: the
-    provision command may run next. False (said) when they didn't all land."""
+    provision command may run next. Whether they all landed (said when not), and the paths
+    sent."""
     try:
-        files, ok = plan(ws), True
+        files, ok = plan(ws, sb), True
     except Refused as e:
         log.warn(f"  {log.WARNING} {e}; nothing was copied")
         files, ok = {}, False
@@ -232,7 +259,7 @@ def copy(sb: str, ws: str, say: bool = False) -> bool:
         what = f"copy every file from {_name(config.file('files'))} into {sb}" if files else f"write this Mac's profile name in {sb}"
         log.warn(f"  {log.WARNING} couldn't {what}; to try again, run:", fix=log.cmd(f"og {sb} --sync"))
         sbx.said(p)
-        return False
+        return False, list(files)
     if say and files:
         log.note(f"{len(files)} file{'' if len(files) == 1 else 's'} copied from {_name(config.file('files'))}")
-    return ok
+    return ok, list(files)

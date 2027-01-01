@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from conftest import use_profile
-from ogun.core import config, paths
+from ogun.core import config, paths, records
 from ogun.sandbox import base, create, homefiles, session
 from ogun.secrets import sshkeys
 
@@ -136,6 +136,27 @@ def test_a_repo_with_a_space_in_its_path_never_gets_everyones_file_over_its_own(
     monkeypatch.chdir(home)
     og("box", "--sync", "--no-attach")
     assert copies(box) and all(sent(box, i) == {} for i in range(len(copies(box))))
+
+
+@pytest.mark.parametrize("beside", [True, False], ids=["with a folder at the cut path", "with none"])
+def test_a_workspace_cut_at_a_space_is_the_one_in_the_sandboxs_record(box, home, put, cub, beside):
+    d = home / "Projects/acme/cub extra"
+    d.mkdir()
+    if not beside:
+        Path(cub).rmdir()
+    put("repos/acme/cub/.npmrc", "cub\n")
+    put("repos/acme/cub extra/.npmrc", "extra\n")
+    records.create("box", {"version": 1, "sandbox": "box", "workspace": str(d)})
+    assert homefiles.copy("box", cub)
+    assert texts(box) == {".npmrc": "extra\n"}
+
+
+def test_with_no_record_a_workspace_that_may_be_cut_at_a_space_is_refused(box, home, put, cub, capfd):
+    put("repos/acme/cub/.npmrc", "cub\n")
+    (home / "Projects/acme/cub extra").mkdir()
+    refused(box, cub, capfd, "which repo")
+    records.create("box", {"version": 1, "sandbox": "box", "workspace": cub})
+    assert homefiles.copy("box", cub) and texts(box) == {".npmrc": "cub\n"}
 
 
 def test_a_repo_the_registry_places_by_path_gets_its_owners_folder(box, home, registry, put):
@@ -414,6 +435,24 @@ def test_an_ssh_config_stays_out_when_og_writes_its_own_said_once(box, cub, home
     assert sent(box) == {} and said(capfd).count("files/all/.ssh/config isn't copied") == 1
 
 
+def test_an_ssh_config_left_out_sets_nothing_up_again(box, cub, home, put):
+    put("all/.ssh/config", "Host x\n")
+    keygen(home / "ssh/sandbox/deploy")
+    session.upkeep("box", cub, existed=True)
+    assert sent(box) == {} and not any("sandbox-ssh.sh" in c for c in box.calls)
+
+
+@pytest.mark.parametrize("mounted", [True, False])
+def test_an_ssh_config_goes_to_a_sandbox_made_without_the_keys_folder(box, cub, home, put, mounted):
+    # og can't write one there: the keys folder isn't mounted in it
+    put("all/.ssh/config", "Host x\n")
+    keygen(home / "ssh/sandbox/deploy")
+    folder = [{"path": str(home / "ssh/sandbox"), "read_only": True}] if mounted else []
+    records.create("box", {"version": 1, "sandbox": "box", "mounts": [{"path": "/x", "read_only": True}, *folder]})
+    assert homefiles.copy("box", cub)
+    assert set(sent(box)) == (set() if mounted else {".ssh/config"})
+
+
 def test_a_refused_copy_stops_setup_and_only_warns_on_an_attach(box, cub, home, put, capfd):
     put("all/.fine")
     (home / ".config/ogun/files/all/.leak").symlink_to("/etc/hosts")
@@ -520,6 +559,16 @@ def test_inside_a_path_that_changed_between_a_file_and_a_folder_fails_saying_to_
     p = inside.run({now: ("new\n", 0o644)})
     assert p.returncode != 0 and b".tool" in p.stderr and b"remove it in the sandbox" in p.stderr
     assert (inside.home / was).read_text() == "old\n"
+
+
+@pytest.mark.parametrize("profile", ["work", ""])
+def test_inside_a_link_at_the_profiles_place_is_replaced_never_written_through(inside, tmp_path, profile):
+    f = inside.home / ".config/sbx/og-profile"
+    f.parent.mkdir(parents=True)
+    (tmp_path / "theirs").write_text("theirs\n")
+    f.symlink_to(tmp_path / "theirs")
+    assert inside.run({}, profile).returncode == 0
+    assert (tmp_path / "theirs").read_text() == "theirs\n" and not f.is_symlink() and f.exists() is bool(profile)
 
 
 def test_inside_the_profile_is_written_and_goes_when_there_is_none(inside):
