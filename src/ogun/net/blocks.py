@@ -154,7 +154,12 @@ def check_hosts(who: str, targets: list[str]) -> int:
         part = "all" if d["allowed"] else ""
         if not d["allowed"] and d.get("deny_kind") == "authorization_required":
             if rules is None:
-                rules = ruletable.read_rules() or []
+                rules = ruletable.read_rules()
+            if rules is None:   # unread rules are unknown, never a no
+                if rows:
+                    boxes.columns(["HOST", "ALLOWED", "ACCESS"], rows, title=f"net {who} --check")
+                log.err(f"og net: couldn't read sbx's rules, so what of {shown(host)} is allowed is unknown")
+                return 1
             part = _partly(who, host, rules)
         if part:   # only with a rule that lets some request through: the proof of an allow
             rows.append([host, "yes", part])

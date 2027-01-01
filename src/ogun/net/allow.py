@@ -146,8 +146,7 @@ def hosts(cmd: str, sc: list[str], hs: list[str], rdonly: bool) -> bool:
         return False
     log.ok(f"{sb or 'every sandbox'} may reach {', '.join(hs)}{' (reading only)' if rdonly else ''}")
     log.record(f"{sb or 'every sandbox'} may reach {', '.join(hs)}{' (reading only)' if rdonly else ''}")
-    ruletable.rule_notes("blocked", sb, hs)
-    if rdonly:
+    if ruletable.rule_notes("blocked", sb, hs) and rdonly:
         ruletable.rule_notes("full", sb, hs)
     return True
 

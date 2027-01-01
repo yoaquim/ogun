@@ -155,11 +155,25 @@ def test_a_rule_of_another_type_is_left_out_and_no_table_is_no_rules(fakes):
     assert ruletable.read_rules() == []
 
 
+def test_a_cell_is_found_by_its_columns_name_wherever_sbx_puts_the_column(fakes):
+    # a column og doesn't read among those it does, and two it does read changed places
+    fakes.sbx.answer(["policy", "ls"], stdout="""CREATED VIA  APPLIES TO  RULE_ID  OWNER  DECISION  TYPE  PATH  METHOD  RESOURCES  PROTOCOLS
+added  all  id1  me  allow  network  -  -  deb.debian.org  tcp
+added  sandbox:cub  id2  me  allow  http  /**  GET,HEAD  dl.example.com  -
+""")
+    assert ruletable.read_rules() == [
+        {"scope": "all", "via": "added", "id": "id1", "type": "network", "method": "-", "path": "-", "decision": "allow", "res": ["deb.debian.org"]},
+        {"scope": "sandbox:cub", "via": "added", "id": "id2", "type": "http", "method": "GET,HEAD", "path": "/**", "decision": "allow",
+         "res": ["dl.example.com"]},
+    ]
+
+
 @pytest.mark.parametrize("table", [
+    WITHOUT_STATUS.replace("mirror.example.com", "mirror.example.com  more"),   # a further resource with a cell beside it
     WITH_STATUS.replace("   TYPE   ", "   KIND   "),                       # a column og needs, renamed
     WITH_STATUS.replace("   active   ", "   ", 1),                           # a row with a cell fewer than the header
     "\n".join(WITHOUT_STATUS.splitlines()[1:]) + "\n",                      # rows under no header
-], ids=["a needed column gone", "a short row", "no header"])
+], ids=["a further resource of two cells", "a needed column gone", "a short row", "no header"])
 def test_a_table_og_cant_place_is_unread_never_an_empty_list(fakes, table):
     fakes.sbx.answer(["policy", "ls"], stdout=table)
     assert ruletable.read_rules() is None
@@ -767,6 +781,15 @@ def test_a_domain_a_block_also_covers_is_allowed_with_a_line_saying_the_block_wi
     assert code == 0 and "api.example.com is also blocked" in out + err and "og net --all '*.example.com' --rm" in out + err
 
 
+def test_an_allow_with_a_table_og_cant_place_is_set_and_says_other_rules_werent_checked(og, cub):
+    s = cub(rules=f"{H_}\nlocal  added  all  -  local-policy  -  id1  network  -  -  deny  tcp  *.example.com\n".replace("   TYPE   ", "   KIND   "))
+    code, out, err = og("allow", "cub", "api.example.com")
+    assert code == 0 and ["policy", "allow", "network", "--sandbox", "cub", "api.example.com"] in acted(s)
+    assert "couldn't read sbx's rules" in out + err and "api.example.com" in err and "also blocked" not in out + err
+    # said once, though reading only has two things to check
+    assert (lambda r: (r[1] + r[2]).count("couldn't read sbx's rules"))(og("allow", "cub", "docs.example.com", "--read-only")) == 1
+
+
 def test_one_for_that_sandbox_names_it_another_sandboxs_block_says_nothing(og, cub):
     cub(rules=f"{H_}\nlocal  added  sandbox:cub  -  ff  -  id1  network  -  -  deny  tcp  example.com\n"
               "local  added  sandbox:fern  -  ff  -  id2  network  -  -  deny  tcp  other.example\n")
@@ -1262,6 +1285,13 @@ def test_a_host_with_only_read_only_http_rules_is_a_yes_read_exit_0(og, cub):
     cub(rules=f"{LS_HEAD}\nlocal  added  all  -  p1  -  id1  http  GET,HEAD  /**  allow  -  docs.docker.com\n")
     code, out, _ = og("net", "cub", "docs.docker.com", "--check")
     assert code == 0 and re.search(r"(?m)^docs.docker.com +yes +read$", out)
+
+
+def test_a_host_whose_rules_og_cant_read_is_exit_1_never_a_no_the_answers_before_it_shown(og, cub):
+    cub(rules=f"{LS_HEAD}\nlocal  added  all  -  p1  -  id1  http  GET,HEAD  /**  allow  -  docs.docker.com\n".replace("   TYPE   ", "   KIND   "))
+    code, out, err = og("net", "cub", "api.github.com", "docs.docker.com", "--check")
+    assert code == 1 and "couldn't read sbx's rules" in out + err and "docs.docker.com" in err
+    assert re.search(r"(?m)^api.github.com +yes +all$", out + err) and not re.search(r"(?m)^docs.docker.com +no", out + err)
 
 
 def test_github_the_clone_post_is_reading_each_repos_push_rules_one_push_another_sandboxs_none(og, cub):
