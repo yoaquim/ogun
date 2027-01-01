@@ -146,7 +146,7 @@ RM_HELP = dict(
         ("og rm <name> --force", "no check and no question, even while it's in use"),
         ("og rm <name> --if-clean", "only when no work or live session would be lost; says why when kept"),
     ],
-    notes=["Unsaved work: commits no remote has, uncommitted changes, a Claude session still running. "
+    notes=["Unsaved work: commits no remote branch or pull request has, uncommitted changes, a Claude session at work. "
            "Files waiting in its out/ keep its folder until taken. shared/<name> and its journal always stay."],
     examples=["og rm cub", "og rm cub --if-clean"],
 )

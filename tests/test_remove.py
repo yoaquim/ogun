@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 
 import pytest
@@ -332,6 +333,12 @@ def probe(tmp_path, stand_in, real_git, monkeypatch):
         monkeypatch.setenv(f"GIT_{k}_NAME", "t")
         monkeypatch.setenv(f"GIT_{k}_EMAIL", "t@t")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    # origin is reached as another machine is, by an ssh that runs what it's asked to here
+    ssh = tmp_path / "ssh"
+    ssh.write_text('#!/bin/sh\nfor last; do :; done\nexec sh -c "$last"\n')
+    ssh.chmod(0o755)
+    monkeypatch.setenv("GIT_SSH", str(ssh))
+    monkeypatch.setenv("GIT_SSH_VARIANT", "ssh")
     roots, origin, h = tmp_path / "roots", tmp_path / "origin.git", tmp_path / "phome"
     r = roots / "repo"
 
@@ -343,19 +350,29 @@ def probe(tmp_path, stand_in, real_git, monkeypatch):
     git("add", "a")
     git("commit", "-qm", "a")
     subprocess.run(["git", "clone", "-q", "--bare", str(r), str(origin)], check=True)
-    git("remote", "add", "origin", str(origin))
+    git("remote", "add", "origin", f"github.com:{origin}")
     git("fetch", "-q", "origin")
     wt = r / ".claude/worktrees/r1"
     git("worktree", "add", "-q", "-b", "r1", str(wt))
     git("push", "-q", "origin", "r1")
 
-    def run(*mode, jobs=(), tty=""):
+    def run(*mode, jobs=(), tty="", alive=None, daemon=None, sessions=None):
+        """alive: whether the jobs' processes still run, as Claude records them in
+        sessions/; None for a Claude that keeps no such record."""
         if h.exists():
             shutil.rmtree(h)
         for i, state in enumerate(jobs, 1):
             (h / f".claude/jobs/j{i}").mkdir(parents=True)
             (h / f".claude/jobs/j{i}/state.json").write_text(json.dumps({"state": state}))
+            if alive is not None:
+                (h / ".claude/sessions").mkdir(exist_ok=True)
+                pid = os.getpid() if alive else 2 ** 30   # past any system's highest
+                (h / f".claude/sessions/{i}.json").write_text(json.dumps({"pid": pid, "jobId": f"j{i}"}))
         h.mkdir(exist_ok=True)
+        if daemon:
+            shutil.copytree(daemon, h / ".claude/daemon")
+        if sessions:
+            shutil.copytree(sessions, h / ".claude/sessions")
         env = {**os.environ, "HOME": str(h), "OG_PROBE_ROOTS": str(roots), "PS_TTY": tty}
         return subprocess.run(["bash", "-c", PROBE.read_text(), "_", *mode], capture_output=True, text=True, env=env).stdout.strip()
 
@@ -451,9 +468,355 @@ def test_stopped_asks_only_git(probe):
     assert "uncommitted" in out and "background" not in out and "terminal" not in out
 
 
-def test_without_either_mode_an_idle_session_still_counts(probe):
+@pytest.mark.parametrize(("jobs", "alive", "count"), [
+    (("idle", "completed"), True, 0),              # its turn ended: nothing is lost
+    (("working", "blocked"), True, 2),
+    (("working", "blocked"), False, 0),            # its process is gone, whatever it last said
+    (("working", "blocked"), None, 2),             # no record of processes: unknown, so it counts
+    (("a state of a later Claude",), True, 1),
+])
+def test_plain_rm_counts_only_sessions_at_work_and_running(probe, jobs, alive, count):
     run, *_ = probe
-    assert run(jobs=("idle", "completed")).startswith("1 background Claude job(s)")
+    out = run(jobs=jobs, alive=alive)
+    assert out.startswith(f"{count} background Claude job(s)") if count else out == ""
+
+
+@pytest.mark.parametrize(("roster", "counted"), [
+    ({"workers": {"j1": {"pid": os.getpid()}}}, True),
+    ({"workers": {"j1": {"pid": 2 ** 30}}}, False),
+    ({"workers": {"other": {"pid": os.getpid()}}}, False),   # in neither list: how Claude leaves a dead one
+    ("cut sho", True),                                       # can't be read: unknown
+])
+def test_a_job_only_the_daemons_list_has_counts_while_its_process_runs(probe, tmp_path, roster, counted):
+    run, *_ = probe
+    d = tmp_path / "daemon"
+    d.mkdir()
+    (d / "roster.json").write_text(roster if isinstance(roster, str) else json.dumps(roster))
+    out = run(jobs=("working",), alive=False, daemon=d)
+    assert out.startswith("1 background") if counted else out == ""
+
+
+def test_a_process_record_that_cant_be_read_counts_as_running(probe, tmp_path, monkeypatch):
+    run, *_ = probe
+    real = shutil.which("jq")
+    d = tmp_path / "jqbin"
+    d.mkdir()
+    (d / "jq").write_text(f'#!/bin/sh\ncase "$*" in */sessions/*) exit 5;; esac\nexec {real} "$@"\n')
+    (d / "jq").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{d}:{os.environ['PATH']}")
+    assert run(jobs=("working",), alive=False).startswith("1 background")
+
+
+@pytest.mark.parametrize("record", [None, {"kind": "bg", "pid": os.getpid()}])
+def test_process_records_that_cant_settle_it_count_as_running(probe, tmp_path, record):
+    """None at all, or a live background one that names no job."""
+    run, *_ = probe
+    d = tmp_path / "sessions"
+    d.mkdir()
+    if record:
+        (d / "1.json").write_text(json.dumps(record))
+    assert run(jobs=("working",), sessions=d).startswith("1 background")
+
+
+@pytest.mark.parametrize("mode", [(), ("--idle-ok",)])
+@pytest.mark.parametrize("state", ['{"state": "wor', ""])
+def test_a_job_whose_state_cant_be_read_counts(probe, tmp_path, monkeypatch, mode, state):
+    run, *_ = probe
+    real = json.dumps
+    monkeypatch.setattr(json, "dumps", lambda x, **k: state if "state" in x else real(x, **k))
+    assert run(*mode, jobs=("working",), alive=True).startswith("1 background")
+
+
+@pytest.mark.parametrize("empty", ["sessions/1.json", "daemon/roster.json"])
+def test_an_empty_process_record_counts_as_running(probe, tmp_path, empty):
+    run, *_ = probe
+    for d, f in (("sessions", "1.json"), ("daemon", "roster.json")):
+        (tmp_path / d).mkdir()
+        (tmp_path / d / f).write_text("" if f"{d}/{f}" == empty else '{"pid": 1073741824, "jobId": "other"}')
+    assert run(jobs=("working",), sessions=tmp_path / "sessions", daemon=tmp_path / "daemon").startswith("1 background")
+
+
+def test_if_clean_counts_a_session_waiting_on_a_person_even_with_its_process_gone(probe):
+    run, *_ = probe
+    assert run("--idle-ok", jobs=("blocked",), alive=False).startswith("1 background")
+
+
+# ── commits on GitHub, though no branch there has them ──
+
+def commit(git, at, name) -> None:
+    (at / name).write_text(f"{name}\n")
+    git("add", name, at=at)
+    git("commit", "-qm", f"add {name}", at=at)
+
+
+@pytest.fixture
+def merged(probe):
+    """r1's work in a pull request, squash merged, its branch deleted there and that fetched."""
+    _, _, wt, git = probe
+    commit(git, wt, "c")
+    git("push", "-q", "origin", "r1", "r1:refs/pull/7/head")
+    git("push", "-q", "origin", "--delete", "r1")
+    git("fetch", "-q", "--prune", "origin")
+    return probe
+
+
+def test_commits_a_pull_request_holds_are_saved_though_their_branch_is_gone(merged):
+    run, _, wt, git = merged
+    assert run("--stopped") == ""
+    git("checkout", "-q", "--detach", at=wt)   # as a reviewer's worktree leaves it
+    git("branch", "-D", "r1")
+    assert run("--stopped") == ""
+
+
+def test_a_commit_made_after_the_pull_requests_last_push_is_found(merged):
+    run, _, wt, git = merged
+    commit(git, wt, "late")
+    out = run("--stopped")
+    assert "/roots/repo: 1 unpushed commit(s) on r1, newest " in out and out.endswith("add late")
+
+
+def test_a_branch_with_no_pull_request_is_named_and_the_saved_one_isnt(merged):
+    run, r, _, git = merged
+    git("checkout", "-q", "-b", "export")
+    commit(git, r, "x")
+    commit(git, r, "y")
+    out = run("--stopped")
+    assert "2 unpushed commit(s) on export, newest " in out and out.endswith("add y") and "r1" not in out
+
+
+def test_a_stash_and_a_detached_head_are_named(merged):
+    run, r, wt, git = merged
+    (r / "a").write_text("edit\n")
+    git("stash", "-q")
+    git("checkout", "-q", "--detach", at=wt)
+    commit(git, wt, "d")
+    out = run("--stopped")
+    assert " on a stash, a detached HEAD in " in out and "worktrees/r1" in out
+
+
+def test_past_three_places_the_rest_are_counted(probe):
+    run, r, _, git = probe
+    commit(git, r, "x")
+    for b in ("b1", "b2", "b3", "b4"):
+        git("branch", b)
+    assert "1 unpushed commit(s) on b1, b2, b3 and 2 more, newest " in run("--stopped")
+
+
+def test_a_remote_that_cant_be_asked_leaves_the_commits_unpushed(merged, tmp_path):
+    run, *_ = merged
+    (tmp_path / "origin.git").rename(tmp_path / "away.git")
+    assert "/roots/repo: 1 unpushed commit(s) on r1" in run("--stopped")
+
+
+@pytest.mark.parametrize("fetched", [False, True])
+@pytest.mark.parametrize("url", ["{}", "file://{}", "../../second", "near:x", "localhost:{}", "git@127.0.0.1:{}", "[::1]:{}",
+                                 "ssh://git@LOCALHOST:22{}", f"ssh://{socket.gethostname()}{{}}"])
+def test_a_remote_in_the_sandbox_itself_saves_nothing(merged, tmp_path, url, fetched):
+    """It goes away with the sandbox, wherever in it that is, a folder or a server; near: is
+    a rewrite to one."""
+    run, r, _, git = merged
+    commit(git, r, "x")
+    second = tmp_path / "second"
+    subprocess.run(["git", "clone", "-q", str(r), str(second)], check=True)
+    git("config", f"url.{second}/.git.insteadOf", "near:x")
+    git("remote", "add", "second", url.format(second))
+    git("fetch" if fetched else "ls-remote", "-q", "second")   # it does answer
+    assert "/roots/repo: 1 unpushed commit(s) on main, newest " in run("--stopped")
+
+
+@pytest.mark.parametrize("url", ["172.17.0.17:{}", "ssh://git@git.example{}", "github.com.example:{}", "ssh://github.com@git.example{}"])
+def test_only_github_is_asked_for_more_than_was_fetched(merged, tmp_path, url):
+    """Any other server may be in the sandbox too, under an address that doesn't say so."""
+    run, r, _, git = merged
+    commit(git, r, "x")
+    second = tmp_path / "second"
+    subprocess.run(["git", "clone", "-q", str(r), str(second)], check=True)
+    git("remote", "add", "second", url.format(second))
+    git("ls-remote", "-q", "second")   # it does answer
+    assert "/roots/repo: 1 unpushed commit(s) on main, newest " in run("--stopped")
+    git("fetch", "-q", "second")
+    assert run("--stopped") == ""
+
+
+@pytest.mark.parametrize("url", ["ssh://git@GitHub.com{}", "ssh://git@github.com:22{}", "git@github.com:{}"])
+def test_github_is_asked_however_its_url_is_written(merged, tmp_path, url):
+    run, _, _, git = merged
+    git("remote", "set-url", "origin", url.format(tmp_path / "origin.git"))
+    assert run("--stopped") == ""
+
+
+def test_a_push_that_went_to_a_folder_in_the_sandbox_saves_nothing(merged, tmp_path):
+    run, r, _, git = merged
+    second = tmp_path / "second.git"
+    subprocess.run(["git", "clone", "-q", "--bare", str(r), str(second)], check=True)
+    git("remote", "set-url", "--push", "origin", str(second))
+    commit(git, r, "x")
+    git("push", "-q", "origin", "main")   # moves origin/main, though GitHub never got it
+    assert "/roots/repo: 1 unpushed commit(s) on main, newest " in run("--stopped")
+
+
+@pytest.mark.parametrize("name", ["second.git", "second.bundle", "a second", "second"])
+def test_a_folder_in_the_sandbox_saves_nothing_however_git_finds_it(merged, tmp_path, monkeypatch, name):
+    """Git takes x for x.git, a bundle for a repository, %20 for a space and ~ for home."""
+    run, r, _, git = merged
+    commit(git, r, "x")
+    at = tmp_path / name
+    if name == "second.bundle":
+        git("bundle", "create", "-q", str(at), "main")
+    else:
+        subprocess.run(["git", "clone", "-q", "--bare", str(r), str(at)], check=True)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    url = {"second.git": str(tmp_path / "second"), "second.bundle": str(at),
+           "a second": f"file://{tmp_path}/a%20second", "second": "~/second"}[name]
+    git("remote", "add", "second", url)
+    git("fetch", "-q", "second")
+    assert "/roots/repo: 1 unpushed commit(s) on main, newest " in run("--stopped")
+
+
+@pytest.mark.parametrize("gone", ["push address", "folder"])
+def test_what_was_fetched_counts_though_the_remotes_path_leads_nowhere(probe, tmp_path, gone):
+    """A push address set to a word so nothing is pushed, or a folder that isn't mounted here."""
+    run, r, _, git = probe
+    origin = tmp_path / "origin.git"
+    if gone == "push address":
+        git("remote", "set-url", "origin", f"git.example:{origin}")
+        git("remote", "set-url", "--push", "origin", "no_push")
+    else:
+        git("remote", "set-url", "origin", str(tmp_path / "not-mounted"))
+    assert run("--stopped") == ""
+    commit(git, r, "x")
+    assert "/roots/repo: 1 unpushed commit(s) on main, newest " in run("--stopped")
+
+
+def test_a_copy_behind_its_original_is_saved_by_what_the_original_has(probe, tmp_path):
+    run, r, _, git = probe
+    copy, other = r.parent / "copy", tmp_path / "other"
+    subprocess.run(["git", "clone", "-q", str(r), str(copy)], check=True)
+    subprocess.run(["git", "clone", "-q", str(tmp_path / "origin.git"), str(other)], check=True)
+    commit(git, other, "theirs")
+    git("push", "-q", "origin", "main", at=other)
+    git("pull", "-q", "origin", "main")
+    git("push", "-q", "origin", "--delete", "r1")   # only main's newer end is left to ask for
+    git("fetch", "-q", "--prune", "origin")
+    assert run("--stopped") == ""
+    commit(git, copy, "x")
+    out = run("--stopped")
+    assert "/roots/copy: 1 unpushed commit(s) on main, newest " in out and "/roots/repo:" not in out
+
+
+def test_a_copy_of_a_copy_is_saved_by_what_the_first_original_has(probe):
+    run, r, _, git = probe
+    c1, c2 = r.parent / "c1", r.parent / "c2"
+    subprocess.run(["git", "clone", "-q", str(r), str(c1)], check=True)
+    subprocess.run(["git", "clone", "-q", str(c1), str(c2)], check=True)
+    assert run("--stopped") == ""
+    commit(git, c2, "x")
+    out = run("--stopped")
+    assert "/roots/c2: 1 unpushed commit(s) on main, newest " in out and len(out.splitlines()) == 1
+
+
+def test_two_checkouts_that_are_each_others_remote_save_nothing(probe):
+    run, r, _, git = probe
+    c1, c2 = r.parent / "c1", r.parent / "c2"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(c1)], check=True)
+    commit(git, c1, "x")
+    subprocess.run(["git", "clone", "-q", str(c1), str(c2)], check=True)
+    git("remote", "add", "origin", str(c2), at=c1)
+    git("fetch", "-q", "origin", at=c1)
+    out = run("--stopped")
+    assert "/roots/c1: 1 unpushed commit(s) on main" in out and "/roots/c2: 1 unpushed commit(s) on main" in out
+
+
+def test_a_copy_made_in_the_sandbox_is_judged_by_what_its_original_has_saved(merged):
+    run, r, wt, git = merged
+    copy = r.parent / "copy"
+    subprocess.run(["git", "clone", "-q", str(r), str(copy)], check=True)
+    git("checkout", "-q", "r1", at=copy)   # in the original's pull request
+    assert run("--stopped") == ""
+    commit(git, copy, "x")
+    out = run("--stopped")
+    assert "/roots/copy: 1 unpushed commit(s) on r1, newest " in out and "/roots/repo:" not in out
+    commit(git, wt, "late")
+    git("fetch", "-q", at=copy)   # neither has it from anywhere else
+    assert "/roots/repo: 1 unpushed commit(s) on r1" in run("--stopped")
+
+
+@pytest.fixture
+def updated(probe, tmp_path):
+    """updated(): r1's commit is in a pull request whose newest commit, from GitHub's Update
+    branch say, was never fetched here, and r1 is gone there."""
+    _, _, wt, git = probe
+
+    def put():
+        commit(git, wt, "c")
+        git("push", "-q", "origin", "r1")
+        other = tmp_path / "other"
+        subprocess.run(["git", "clone", "-q", "-b", "r1", str(tmp_path / "origin.git"), str(other)], check=True)
+        commit(git, other, "theirs")
+        git("push", "-q", "origin", "HEAD:refs/pull/7/head", at=other)
+        git("push", "-q", "origin", "--delete", "r1")
+        git("fetch", "-q", "--prune", "origin")
+    return put
+
+
+def test_a_pull_request_updated_elsewhere_still_holds_this_checkouts_commits(probe, updated):
+    run, r, wt, git = probe
+    updated()
+    before = sorted(str(f) for f in (r / ".git").rglob("*"))
+    assert run("--stopped") == ""
+    assert sorted(str(f) for f in (r / ".git").rglob("*")) == before   # asking leaves nothing in the checkout
+    commit(git, wt, "late")
+    out = run("--stopped")
+    assert "1 unpushed commit(s) on r1, newest " in out and out.endswith("add late")
+
+
+def test_so_it_does_for_a_checkout_with_its_own_way_to_the_remote(probe, updated, tmp_path, monkeypatch):
+    run, _, _, git = probe
+    updated()
+    monkeypatch.delenv("GIT_SSH")
+    git("config", "core.sshCommand", str(tmp_path / "ssh"))
+    assert run("--stopped") == ""
+
+
+def test_and_for_a_shallow_one(probe, updated, tmp_path):
+    run, r, wt, git = probe
+    commit(git, r, "b")
+    git("merge", "-q", "main", at=wt)
+    git("push", "-q", "origin", "main", "r1")
+    for c in (wt, r):   # a shallow clone in their place
+        shutil.rmtree(c)
+    subprocess.run(["git", "clone", "-q", "--depth", "1", "--no-single-branch", f"github.com:{tmp_path / 'origin.git'}", str(r)], check=True)
+    git("worktree", "add", "-q", str(wt), "r1")
+    updated()
+    assert run("--stopped") == ""
+
+
+def test_many_refs_and_pull_requests_take_no_more_git_calls_nor_longer_ones(merged, tmp_path, monkeypatch):
+    run, r, _, git = merged
+    stream = "".join(f"commit refs/tags/t{i}\ncommitter t <t@t> {i} +0000\ndata 1\nx\nfrom refs/heads/main^0\n\n" for i in range(200))
+    subprocess.run(["git", "-C", str(r), "fast-import", "--quiet"], input=stream, text=True, check=True)
+    git("push", "-q", "origin", "refs/tags/*:refs/pull/1*/head")
+    commit(git, r, "x")
+    calls = tmp_path / "calls"
+    d = tmp_path / "counted"
+    d.mkdir()
+    (d / "git").write_text(f'#!/bin/sh\necho "$*" >> {calls}\nexec {shutil.which("git")} "$@"\n')
+    (d / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{d}{os.pathsep}{os.environ['PATH']}")
+    assert "1 unpushed commit(s) on main, newest " in run("--stopped")
+    got = calls.read_text().splitlines()
+    assert len(got) < 20 and max(map(len, got)) < 1000
+
+
+def test_a_pull_request_this_checkout_never_had_changes_nothing(merged, tmp_path):
+    run, _, wt, git = merged
+    other = tmp_path / "other"
+    subprocess.run(["git", "clone", "-q", str(tmp_path / "origin.git"), str(other)], check=True)
+    commit(git, other, "theirs")
+    git("push", "-q", "origin", "HEAD:refs/pull/8/head", at=other)
+    assert run("--stopped") == ""
+    commit(git, wt, "late")   # what pull request 7 saved stays saved beside it
+    assert "1 unpushed commit(s) on r1, newest " in run("--stopped")
 
 
 def test_a_commit_on_a_detached_head_or_a_stash_counts_as_unpushed(probe):
