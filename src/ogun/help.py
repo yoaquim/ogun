@@ -2,7 +2,7 @@
 list, or one command's usage) and `og ssh <name>`. One entry per command:
 (arguments, what it does), and where a sandbox's agent may ask the person on the Mac to
 run it, the lines it may ask for, each (arguments, when): its guide (sandbox/guide.py)
-is made of them. The help page and `og help <cmd>` both read it here, and the shell
+is made of them. No arguments: a line the agent can't write itself, and what to do instead. The help page and `og help <cmd>` both read it here, and the shell
 completion's copy is kept in step with it (shared-values.test.sh), so a command's
 arguments are described once."""
 
@@ -20,7 +20,7 @@ COMMANDS = {
              'a login shell inside the sandbox, or one command run there'),
     'ports': ('<name> [[<mac port>:]<port>... | --rm <port>...]',
                 "publish a sandbox's ports on this Mac's loopback, list them, or unpublish one",
-                [('<name> <port>', 'open a server you run here in their browser (it must listen on 0.0.0.0, not only 127.0.0.1)')]),
+                [('<name> <port>', 'open your server on their Mac; listen on 0.0.0.0')]),
     'doctor': ('',
                  "how this Mac's sbx and og stand: sbx's own checks, then og's; only reads"),
     'login': ('',
@@ -36,8 +36,8 @@ COMMANDS = {
     'net': ('<name>|--all [--sbx | <domain>|github.com/<owner>/<repo>... [--read-only | --deny | --rm | --check]] | <name>|--all --log [-n <count>]',
               "a sandbox's network rules: list them (--sbx: with sbx's own), allow (the default), block (--deny), remove one (--rm), "
               "ask whether one is allowed (--check), or what it tried to reach (--log)",
-                [('<name> <domain>... --read-only', 'reach a host the network blocks, to download or read'),
-                ('<name> <domain>...', 'the same, when you have to send data there too')]),
+                [('<name> <domain>... --read-only', 'unblock downloads'),
+                ('<name> <domain>...', 'uploads too')]),
     'allow': ('<name> <domain>|github.com/<owner>/<repo>... [--read-only]  |  --all <domain>... [--read-only]',
                 'allow egress to these domains for one sandbox (--all: every sandbox), or a push to that GitHub repo; --read-only: reading only'),
     'style': ('',
@@ -51,21 +51,19 @@ COMMANDS = {
               'what og changed on this Mac, newest last: removals, allows, policy, the registry'),
     'pass': ('<name> <ENV_VAR> <host>...|--expose [--item <name>|--paste] [--vault <v>] [--field <f>]  |  <name> <ENV_VAR> --rm  |  <name>',
                'hand one secret to one sandbox: 1Password or pasted, proxy-swapped on <host> or exposed',
-               [('<name> <ENV_VAR> <host>', 'use a secret of theirs: <ENV_VAR> holds a placeholder here, and the real value goes only to <host>')]),
+               [('<name> <ENV_VAR> <host>', 'their secret, for that host only')]),
     'token': ('[<owner>] [<days>]',
                 "mint or rotate an owner's GitHub token for its sandboxes: GitHub's form pre-filled, 1Password, its expiry recorded"),
     'give': ('[<name>] <file>...  |  [<name>] --clip',
                'copy files into the exchange (a name targets that sandbox alone)',
-               [('<name> <file>', 'get a file from their Mac, into your `in/`')]),
+               [('<name> <file>', 'a file into your `in/`')]),
     'ship': ('<name> <patch> --remote <r> --branch <b> --base <sha> --commits <n> --tree <sha>',
                "from your clone: apply a sandbox's refused branch (a workflow change) in a throwaway worktree, page every commit, push on your y",
-               [('<name> <patch> --remote <r> --branch <b> --base <sha> --commits <n> --tree <sha>',
-                 'push a change to `.github/workflows/`, which your GitHub token can\'t push; run '
-                 '`workflow-push-request.sh --why "<reason>"` here, and it prints this line filled in')]),
+               [('', '`.github/workflows/` push refused: run `workflow-push-request.sh --why "<reason>"`, relay its output')]),
     'take': ('<name> [<file>... | --all]',
                "list a sandbox's out/, or check and move files to ~/Downloads",
-               [('<name> <file>', 'hand over a file you left in your `out/`'),
-                ('<name> --all', 'hand over everything in it')]),
+               [('<name> <file>', 'collect a file from your `out/`'),
+                ('<name> --all', 'all of it')]),
     'scan': ('',
                'sweep shared/ — text only, quarantine violators, commit the history'),
     'tidy': ('[--rm]',

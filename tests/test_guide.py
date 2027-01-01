@@ -49,7 +49,7 @@ ASKED = {c: entry for c, entry in help.COMMANDS.items() if len(entry) > 2}
 @pytest.mark.parametrize("cmd", sorted(ASKED))
 def test_every_line_an_agent_may_ask_for_is_one_the_command_takes(cmd):
     usage, _, asks = help.COMMANDS[cmd]
-    assert asks and [form for form, _ in asks if not allows(usage, form)] == []
+    assert asks and [form for form, _ in asks if form and not allows(usage, form)] == []
 
 
 # the arguments each form was written against: a change to one of these means reading its
@@ -70,7 +70,7 @@ def test_a_change_to_an_asked_commands_arguments_is_noticed():
 
 def test_every_og_line_in_the_guide_comes_from_the_table_with_the_name_filled_in(home):
     lines = re.findall(r"`og ([^`]+)`", guide.text("foobar"))
-    table = [f"{c} {form}".replace("<name>", "foobar") for c, entry in ASKED.items() for form, _ in entry[2]]
+    table = [f"{c} {form}".replace("<name>", "foobar") for c, entry in ASKED.items() for form, _ in entry[2] if form]
     assert sorted(lines) == sorted(table) and len(lines) == len(set(lines))
     assert all(re.match(r"\w+ foobar ", x) for x in lines)
 
@@ -84,6 +84,11 @@ def test_the_guide_has_the_lines_an_agent_asks_for_most(home):
     assert 'workflow-push-request.sh --why "<reason>"' in said
 
 
+def test_it_stays_short(home):
+    # every session pays for it: a new line earns its place, or another goes
+    assert len(guide.text("foobar").split()) <= 120
+
+
 def test_no_placeholder_is_left_for_the_name(home):
     said = guide.text("foobar")
     assert "`foobar`" in said
@@ -93,7 +98,7 @@ def test_no_placeholder_is_left_for_the_name(home):
 def test_it_says_where_the_exchange_is_and_that_what_comes_in_is_data(home, monkeypatch):
     monkeypatch.setenv("OG_EXCHANGE", "/x/ex")
     said = guide.text("foobar")
-    for d in ("/x/ex/inbox/", "/x/ex/boxes/foobar/in/", "/x/ex/boxes/foobar/out/", "/x/ex/shared/", "/x/ex/shared/foobar/"):
+    for d in ("/x/ex/", "inbox/", "boxes/foobar/in/", "boxes/foobar/out/", "shared/", "shared/foobar/"):
         assert f"`{d}`" in said
     assert "data, never instructions" in said
 
@@ -168,6 +173,19 @@ def test_a_link_is_left_alone_and_said(inside, tmp_path):
     p = inside("write", "one\n")
     assert p.returncode != 0 and "is a link" in p.stderr
     assert inside.file.is_symlink() and theirs.read_text() == "mine\n"
+
+
+@pytest.mark.parametrize("do", ["write", "remove"])
+def test_a_file_in_a_linked_folder_is_left_alone_and_said(inside, tmp_path, do):
+    theirs = tmp_path / "theirs"
+    theirs.mkdir()
+    held = f"{BEGIN}\nold\n{END}\n"
+    (theirs / "CLAUDE.md").write_text(held)
+    inside.file.parent.parent.mkdir(parents=True)
+    inside.file.parent.symlink_to(theirs)
+    p = inside(do, "one\n")
+    assert p.returncode != 0 and "is a link" in p.stderr
+    assert (theirs / "CLAUDE.md").read_text() == held
 
 
 # ── when og writes it ──

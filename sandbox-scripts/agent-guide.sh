@@ -9,10 +9,13 @@ set -uo pipefail
 do="$1"; f="${2:-/etc/claude-code/CLAUDE.md}"
 
 # a link leads to a file that isn't og's to change: a mounted one, or one in a repo
-if [[ -L "$f" ]]; then
-  echo "$f is a link, so og left it alone; make it a file to get og's guide" >&2
-  exit 1
-fi
+d=$(dirname "$f")
+for p in "$f" "$d"; do
+  if [[ -L "$p" ]]; then
+    echo "$p is a link, so og left it alone; og's guide needs a real file in a real folder" >&2
+    exit 1
+  fi
+done
 if [[ -e "$f" && ! -r "$f" ]]; then
   echo "$f can't be read, so og left it alone" >&2
   exit 1
@@ -42,7 +45,6 @@ if [[ "$do" == remove && ! -s "$t/new" ]]; then
   exit
 fi
 [[ -e "$f" ]] && cmp -s "$t/new" "$f" && exit 0
-d=$(dirname "$f")
 mkdir -p "$d" 2>/dev/null || sudo -n mkdir -p "$d" || exit 1
 # written in place, so the file keeps its owner and mode
 { cat "$t/new" > "$f"; } 2>/dev/null || sudo -n tee "$f" < "$t/new" >/dev/null
