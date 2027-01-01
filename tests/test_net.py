@@ -149,7 +149,8 @@ def test_the_rule_table_reads_the_same_whichever_columns_sbx_prints(fakes, table
 
 
 def test_a_rule_of_another_type_is_left_out_and_no_table_is_no_rules(fakes):
-    fakes.sbx.answer(["policy", "ls"], stdout=f"{LS_HEAD_STATUS}\nlocal  added  all  -  p1  -  id1  filesystem  -  -  allow  -  active  /tmp\n")
+    fakes.sbx.answer(["policy", "ls"], stdout=f"{LS_HEAD_STATUS}\nlocal  added  all  -  p1  -  id1  filesystem  -  -  allow  -  active  /tmp\n",
+                     once=True)   # earlier answers win: this one only for the next call
     assert ruletable.read_rules() == []
     fakes.sbx.answer(["policy", "ls"], stdout="")
     assert ruletable.read_rules() == []
@@ -166,6 +167,16 @@ added  sandbox:cub  id2  me  allow  http  /**  GET,HEAD  dl.example.com  -
         {"scope": "sandbox:cub", "via": "added", "id": "id2", "type": "http", "method": "GET,HEAD", "path": "/**", "decision": "allow",
          "res": ["dl.example.com"]},
     ]
+
+
+def test_a_row_is_any_line_under_the_header_whatever_its_first_cell_starts_with(fakes):
+    # the id first, starting with a digit or a capital: a row all the same, and one that doesn't fit is unread
+    head = "RULE_ID  CREATED VIA  APPLIES TO  TYPE  METHOD  PATH  DECISION  RESOURCES"
+    fakes.sbx.answer(["policy", "ls"], stdout=f"{head}\n9ae9e078  added  all  network  -  -  deny  ads.example\n\nA63c144b  added  all  network  -  -  allow  deb.debian.org\n",
+                     once=True)
+    assert [(r["id"], r["decision"]) for r in ruletable.read_rules()] == [("9ae9e078", "deny"), ("A63c144b", "allow")]
+    fakes.sbx.answer(["policy", "ls"], stdout=f"{head}\n9ae9e078  added  all  network  -  -  deny  ads.example\n3 rules shown\n")
+    assert ruletable.read_rules() is None
 
 
 @pytest.mark.parametrize("table", [

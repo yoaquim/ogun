@@ -75,7 +75,8 @@ def read_rules() -> list[dict] | None:
             if any(name not in cells for name in _COLUMNS.values()):
                 return None
             at, width = {k: cells.index(name) for k, name in _COLUMNS.items()}, len(cells)
-        elif line[:1].islower():
+        # a row: any line under the header that isn't indented, whatever its first cell starts with
+        elif line.strip() and (line[:1].islower() or (at is not None and not line[:1].isspace())):
             if at is None or len(cells) != width:
                 return None
             r = {k: cells[i] for k, i in at.items()}
