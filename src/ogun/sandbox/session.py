@@ -9,7 +9,7 @@ from ogun import mcp
 from ogun.core import boxes, config, log, paths, sbx, settings
 from ogun.exchange import folders, journals, scan
 from ogun.net import baseline, egress, pushrules
-from ogun.sandbox import appa, guide, remove, sandboxes
+from ogun.sandbox import appa, guide, homefiles, remove, sandboxes
 
 ATTACH_USAGE = "<name>"
 ATTACH_HELP = dict(
@@ -122,8 +122,8 @@ def journal(sb: str) -> bool:
 
 def upkeep(sb: str, ws: str, existed: bool) -> None:
     """What every attach refreshes before the session: the exchange folders, og's
-    guide for the agent, the provision command (what it sets up may have changed
-    since its create), the remotes a restart put back, its push rules and egress as the registry says now, the
+    guide for the agent, your files (homefiles), the provision command (what it sets up may
+    have changed since its create), the remotes a restart put back, its push rules and egress as the registry says now, the
     docker relay, og ship's script, the journal command, and, on a sandbox that was already there, its MCP logins. Each
     is best effort: a failure warns, and the session still starts."""
     why = folders.dirs(sb)
@@ -131,6 +131,7 @@ def upkeep(sb: str, ws: str, existed: bool) -> None:
         log.warn(f"  {log.WARNING} {why}", err=True)
     scan.scan(quiet=True)
     guide.write(sb)
+    homefiles.copy(sb, ws)
     p = provision(sb)
     if p is not None and p.returncode:
         log.warn(f"  {log.WARNING} the provision command failed (provision), so the sandbox may be missing what it sets up; "

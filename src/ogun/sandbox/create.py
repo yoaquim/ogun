@@ -12,7 +12,7 @@ from pathlib import Path
 
 from ogun.core import boxes, config, log, naming, sbx, settings
 from ogun.net import baseline, egress, pushrules
-from ogun.sandbox import appa, choose, envfile, facts, guide, init, template
+from ogun.sandbox import appa, choose, envfile, facts, guide, homefiles, init, template
 
 # ── the create itself ──
 
@@ -233,6 +233,8 @@ def create(name: str, org: str, d: str, kind: str = "session", item: str = "", a
     baseline.baseline_lists()   # a [baseline] og can't read stops here, not with the sandbox half set up
     guide.on()                  # and so does an agent_guide that's neither on nor off
     journals.invitation()       # and a journal.md og can't read
+    if not homefiles.check(d):   # nor files it couldn't copy in
+        return False
     # secret grants: asked about before anything exists, so a "no" leaves no half-made sandbox
     given = approval.approved(d)
     sshkd = sshkeys.keys_dir()
@@ -312,7 +314,7 @@ def finish(name: str, org: str, item: str, d: str, rel: list[str], given: list, 
     log.step("network baseline")
     if not baseline.baseline():
         log.warn(f"  {log.WARNING} could not apply baseline policy")
-    if not base.setup(name) or (appa_on and not turn_on_appa(name, org, item, d, rel)):
+    if not base.setup(name, d) or (appa_on and not turn_on_appa(name, org, item, d, rel)):
         return False
     log.step("remotes")
     session.https_remotes(name, d)

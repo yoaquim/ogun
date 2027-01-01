@@ -146,6 +146,7 @@ Flags for a bare `ogun` or `ogun <name>`:
 | new host read-only mounts | skills, after `og skills` |
 | a newly built template, or a newly cloned plugin | an `ogun pass` re-pass |
 | the exchange tree, for a sandbox older than it | `ogun <name> --sync`: setup, the provision command, ssh keys, the agent probe |
+| | an edit in the `files` folder: the next attach copies it in |
 | | new MCP servers for the repo, and renewed logins: every attach reloads them (`ogun mcp load <name>` without attaching) |
 
 A **GitHub token rotation** isn't immediate either. See

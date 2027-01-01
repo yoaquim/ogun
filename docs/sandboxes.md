@@ -52,21 +52,21 @@ signing, a hook), the `git init` it followed is undone.
 
 | # | Step |
 |---|---|
-| 1 | **refuses** unless sbx is signed in to Docker (otherwise: run `og login`), ssh-agent forwarding is off and `~/.ssh/sandbox` holds nothing trusted |
+| 1 | **refuses** unless sbx is signed in to Docker (otherwise: run `og login`), ssh-agent forwarding is off, `~/.ssh/sandbox` holds nothing trusted and your [single files](customize.md#single-files) can be copied |
 | 2 | picks the [template](templates.md) and reserves the exchange box |
 | 3 | writes `.sbxenv.yaml`: the repo as the read-write workspace, plus read-only mounts (below), and lists them |
 | 4 | mirrors skills, then `sbx env create`, approving sbx's plan of that same file: what sbx printed shows only if the create fails (or with `-vv`) |
 | 5 | records the decision (template, why, mounts) |
 | 6 | probes the new sandbox for an ssh-agent, and removes it if one answers |
 | 7 | loads the repo's MCP servers |
-| 8 | applies the baseline egress; installs `jq socat` and any apt tools `apt_tools` names, updates Claude Code, writes [og's guide for the agent](exchange.md#what-agents-are-told), runs the provision command (`provision`, yours), copies ssh keys, sets up [Docker inside the sandbox](#docker-inside-a-sandbox), puts og ship's script (`workflow-push-request.sh`) in `~/.local/bin` |
+| 8 | applies the baseline egress; installs `jq socat` and any apt tools `apt_tools` names, updates Claude Code, writes [og's guide for the agent](exchange.md#what-agents-are-told), copies in your [single files](customize.md#single-files), runs the provision command (`provision`, yours), copies ssh keys, sets up [Docker inside the sandbox](#docker-inside-a-sandbox), puts og ship's script (`workflow-push-request.sh`) in `~/.local/bin` |
 | 9 | with `--appa` or a template's `# appa: on` only: sets the GitHub token, installs the pinned [OpenAPPA](appa.md) and turns it on, or removes the sandbox if it can't |
 | 10 | sets HTTPS remotes, allows GitHub pushes to this repo's own remotes only ([Network](network.md#pushes-to-github)) and the [repo's own egress](network.md#a-repos-own-egress) and (without OpenAPPA) the GitHub token; for a private GitHub repo without OpenAPPA, prints a `NO OPENAPPA` warning; then attaches |
 
-Every attach also writes og's guide for the agent and runs the provision command again, sets HTTPS remotes and the push rules again, brings the [repo's own egress](network.md#a-repos-own-egress) in line with the registry, restarts the Docker relay if a restart stopped it, writes og ship's script again, and sweeps the exchange. In a sandbox with
+Every attach also writes og's guide for the agent, copies in your [single files](customize.md#single-files) and runs the provision command again, sets HTTPS remotes and the push rules again, brings the [repo's own egress](network.md#a-repos-own-egress) in line with the registry, restarts the Docker relay if a restart stopped it, writes og ship's script again, and sweeps the exchange. In a sandbox with
 [OpenAPPA](appa.md), it then checks OpenAPPA is ready and starts `clappa` instead of `claude`. `--sync` re-runs
 the skills mirror, the agent probe and the setup half of step 8 (tools, Claude Code, og's
-guide, the provision command, ssh keys, Docker).
+guide, your single files, the provision command, ssh keys, Docker).
 
 ### Docker inside a sandbox
 

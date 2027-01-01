@@ -1,0 +1,380 @@
+"""homefiles: the `files` folder in og's config folder, copied into a sandbox's home and
+never mounted. all/ goes to every sandbox, repos/<owner>/<repo>/ to that repo's, which
+wins at the same path. A link out of the folder or a protected key stops the whole copy.
+Then og's copy-files.sh, the half that runs inside, run here against a scratch HOME."""
+
+import io
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+
+import pytest
+
+from conftest import use_profile
+from ogun.core import config, paths
+from ogun.sandbox import base, create, homefiles, session
+from ogun.secrets import sshkeys
+
+SCRIPT = paths.SCRIPTS / "copy-files.sh"
+
+
+@pytest.fixture
+def box(fakes, home, registry, monkeypatch):
+    """Sandbox box of acme/cub, reaching no agent, with no key folder and a provision command."""
+    monkeypatch.setattr("ogun.secrets.sshkeys.ssh_dir", lambda: home / "ssh")
+    monkeypatch.setenv("OG_EXCHANGE", str(home / "exchange"))
+    monkeypatch.setenv("OG_PROVISION", "run-me")
+    (home / "Projects/acme/cub").mkdir(parents=True)
+    fakes.sbx.answer(["exec", "box"], stdout="agent:none\n", has=sshkeys.PROBE)
+    return fakes.sbx
+
+
+@pytest.fixture
+def cub(home) -> str:
+    return str(home / "Projects/acme/cub")
+
+
+@pytest.fixture
+def put(home):
+    """put("all/.npmrc", "text"): a file in the files folder."""
+    def write(rel: str, text: str = "x\n", mode: int = 0o644) -> Path:
+        f = home / ".config/ogun/files" / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+        f.chmod(mode)
+        return f
+    return write
+
+
+def copies(s) -> list[int]:
+    return [i for i, c in enumerate(s.calls) if "copy-files.sh" in c]
+
+
+def sent(s, i: int = -1) -> dict[str, tuple[str, int]]:
+    """What a copy carried: each path under the home, its text and its mode."""
+    with tarfile.open(fileobj=io.BytesIO(s.stdin[copies(s)[i]].encode())) as t:
+        return {m.name: (t.extractfile(m).read().decode(), m.mode) for m in t.getmembers()}
+
+
+def texts(s) -> dict[str, str]:
+    return {k: v[0] for k, v in sent(s).items()}
+
+
+def said(capfd) -> str:
+    return "".join(capfd.readouterr())
+
+
+# ── what goes where ──
+
+def test_a_file_for_every_sandbox_goes_to_its_path_under_the_home_keeping_its_mode(box, cub, put):
+    put("all/.config/tool/config.toml", "a = 1\n", 0o600)
+    put("all/bin/hello", "#!/bin/sh\n", 0o755)
+    assert homefiles.copy("box", cub)
+    assert sent(box) == {".config/tool/config.toml": ("a = 1\n", 0o600), "bin/hello": ("#!/bin/sh\n", 0o755)}
+
+
+def test_the_repos_own_file_wins_and_the_rest_of_both_go(box, cub, put):
+    put("all/.npmrc", "everyone\n")
+    put("all/.both", "all\n")
+    put("repos/acme/cub/.npmrc", "cub\n")
+    put("repos/acme/cub/.only", "cub\n")
+    assert homefiles.copy("box", cub)
+    assert texts(box) == {".npmrc": "cub\n", ".both": "all\n", ".only": "cub\n"}
+
+
+@pytest.mark.parametrize("everyone,own", [("all/.tool", "repos/acme/cub/.tool/config"), ("all/.tool/config", "repos/acme/cub/.tool")],
+                         ids=["a folder over a file", "a file over a folder"])
+def test_the_repos_own_wins_where_one_has_a_folder_and_the_other_a_file(box, cub, put, everyone, own):
+    put(everyone, "everyone\n")
+    put(own, "cub\n")
+    assert homefiles.copy("box", cub)
+    assert texts(box) == {own.removeprefix("repos/acme/cub/"): "cub\n"}
+
+
+def test_another_repos_files_never_go_nor_a_same_named_repos_of_another_owner(box, home, put):
+    put("repos/acme/cub/.npmrc", "cub\n")
+    put("repos/acme/widgets/.npmrc", "widgets\n")
+    for d in ("personal/cub", "acme/acme"):
+        (home / "Projects" / d).mkdir(parents=True)
+        assert homefiles.copy("box", str(home / "Projects" / d))
+        assert sent(box) == {}
+
+
+def test_a_folder_that_isnt_a_placed_repo_gets_only_everyones(box, home, put):
+    put("all/.a")
+    put("repos/personal/cub/.b")
+    (home / "elsewhere/cub").mkdir(parents=True)
+    for ws in (str(home / "elsewhere/cub"), ""):
+        assert homefiles.copy("box", ws)
+        assert set(sent(box)) == {".a"}
+
+
+def test_a_repo_the_registry_places_by_path_gets_its_owners_folder(box, home, registry, put):
+    (home / "elsewhere/cub").mkdir(parents=True)
+    registry({"cub": {"owner": "acme", "path": "~/elsewhere/cub"}})
+    put("repos/acme/cub/.b")
+    assert homefiles.copy("box", str(home / "elsewhere/cub"))
+    assert set(sent(box)) == {".b"}
+
+
+def test_files_put_where_og_doesnt_look_are_said_once(box, cub, put, capfd):
+    put(".npmrc")
+    put("repos/cub/.npmrc")
+    put("all/.DS_Store")
+    put(".DS_Store")
+    assert homefiles.copy("box", cub) and homefiles.copy("box", cub)
+    assert sent(box) == {}
+    out = said(capfd)
+    assert out.count("files/.npmrc isn't copied") == 1 and out.count("files/repos/cub isn't copied") == 1
+    assert "files/repos/acme/cub" in out and "DS_Store" not in out
+
+
+# ── links and keys: nothing copied ──
+
+def refused(box, cub, capfd, name: str) -> str:
+    """The copy refused naming the file, and nothing sent."""
+    assert homefiles.copy("box", cub) is False
+    assert all(sent(box, i) == {} for i in range(len(copies(box))))
+    out = said(capfd)
+    assert name in out and "nothing was copied" in out
+    return out
+
+
+@pytest.mark.parametrize("target", ["file", "folder", "the repo's folder"])
+def test_a_link_out_of_the_folder_stops_the_copy(box, cub, home, put, capfd, target):
+    put("all/.fine")
+    (home / "outside/cub").mkdir(parents=True)
+    (home / "outside/secret").write_text("s\n")
+    files = home / ".config/ogun/files"
+    if target == "the repo's folder":
+        (files / "repos").mkdir()
+        (files / "repos/acme").symlink_to(home / "outside")
+        refused(box, cub, capfd, "files/repos/acme/cub")
+        return
+    (files / "all/.leak").symlink_to(home / "outside" / ("secret" if target == "file" else ""))
+    refused(box, cub, capfd, "files/all/.leak")
+
+
+def test_a_link_to_a_folder_beside_it_whose_name_starts_the_same_is_outside(box, cub, home, put, capfd):
+    put("all/.fine")
+    (home / ".config/ogun/files-old").mkdir()
+    (home / ".config/ogun/files-old/x").write_text("x\n")
+    (home / ".config/ogun/files/all/.leak").symlink_to("../../files-old/x")
+    refused(box, cub, capfd, "files/all/.leak")
+
+
+def test_a_link_inside_the_folder_is_copied_as_what_it_points_to(box, cub, home, put):
+    put("all/.real", "text\n")
+    (home / ".config/ogun/files/all/.link").symlink_to(".real")
+    assert homefiles.copy("box", cub)
+    assert texts(box) == {".real": "text\n", ".link": "text\n"}
+
+
+def test_the_files_folder_may_itself_be_a_link(box, cub, home):
+    (home / "dotfiles/og-files/all").mkdir(parents=True)
+    (home / "dotfiles/og-files/all/.a").write_text("a\n")
+    (home / ".config/ogun/files").symlink_to(home / "dotfiles/og-files")
+    assert homefiles.copy("box", cub)
+    assert texts(box) == {".a": "a\n"}
+
+
+@pytest.mark.parametrize("target", ["nothing", "."], ids=["to nothing", "to a folder that holds it"])
+def test_a_link_that_cant_be_copied_stops_it(box, cub, home, put, capfd, target):
+    put("all/.fine")
+    (home / ".config/ogun/files/all/.odd").symlink_to(target)
+    refused(box, cub, capfd, "files/all/.odd")
+
+
+def test_something_that_isnt_a_file_stops_it_never_waits_on_it(box, cub, home, put, capfd):
+    put("all/.fine")
+    os.mkfifo(home / ".config/ogun/files/all/.pipe")
+    refused(box, cub, capfd, "files/all/.pipe")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads everything")
+def test_a_file_og_cant_read_stops_it(box, cub, put, capfd):
+    put("all/.fine")
+    put("all/.shut", mode=0)
+    refused(box, cub, capfd, "files/all/.shut")
+
+
+def keygen(f: Path) -> None:
+    f.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(f)], check=True)
+
+
+@pytest.mark.parametrize("half", ["", ".pub"], ids=["private", "public"])
+def test_a_protected_key_stops_the_copy_whatever_its_called(box, cub, home, put, capfd, monkeypatch, half):
+    keygen(home / "ssh/signer")
+    monkeypatch.setenv("OG_PROTECTED_KEYS", str(home / "ssh/signer"))
+    put("all/.fine")
+    shutil.copy(f"{home}/ssh/signer{half}", put("repos/acme/cub/.notes"))
+    assert "protected_keys" in refused(box, cub, capfd, "files/repos/acme/cub/.notes")
+
+
+def test_a_key_git_trusts_is_protected_with_nothing_set_another_key_goes(box, cub, home, put, capfd):
+    keygen(home / "ssh/signer")
+    keygen(home / "ssh/other")
+    pub = (home / "ssh/signer.pub").read_text()
+    (home / "ssh/allowed_signers").write_text(f"me@example.com {pub}")
+    shutil.copy(home / "ssh/other", put("all/.key"))
+    assert homefiles.copy("box", cub) and set(sent(box)) == {".key"}
+    box._calls.unlink()
+    shutil.copy(home / "ssh/signer", put("all/.key"))
+    refused(box, cub, capfd, "files/all/.key")
+
+
+def test_without_ssh_keygen_nothing_is_copied_past_a_protected_key(box, cub, home, put, capfd, monkeypatch):
+    keygen(home / "ssh/signer")
+    monkeypatch.setenv("OG_PROTECTED_KEYS", str(home / "ssh/signer"))
+    put("all/.fine")
+    monkeypatch.setattr("ogun.sandbox.homefiles.shutil.which", lambda _: None)
+    refused(box, cub, capfd, "ssh-keygen")
+
+
+# ── no folder; the profile's name ──
+
+def test_with_no_files_folder_nothing_is_copied_or_said(box, cub, capfd):
+    assert homefiles.copy("box", cub, say=True)
+    assert sent(box) == {} and said(capfd) == ""
+
+
+def test_the_profile_name_goes_in_with_or_without_files_and_empty_for_none(box, cub, home):
+    assert homefiles.copy("box", cub)
+    assert box.calls[-1][-1] == ""
+    use_profile(home, "work")
+    assert homefiles.copy("box", cub)
+    assert box.calls[-1][-1] == "work"
+
+
+def test_the_profile_goes_in_even_when_the_files_are_refused(box, cub, home, put):
+    use_profile(home, "work")
+    put("all/.fine")
+    (home / ".config/ogun/files/all/.odd").symlink_to("/etc/hosts")
+    assert homefiles.copy("box", cub) is False
+    assert box.calls[-1][-1] == "work" and sent(box) == {}
+
+
+# ── when: create, attach and --sync, before the provision command ──
+
+def order(s) -> list[str]:
+    return ["copy" if "copy-files.sh" in c else "provision" for c in s.calls if "copy-files.sh" in c or c[-1] == "run-me"]
+
+
+def test_setup_copies_before_the_provision_command_runs(box, cub, put, capfd):
+    put("repos/acme/cub/.npmrc", "cub\n")
+    assert base.setup("box", cub)
+    assert order(box) == ["copy", "provision"] and texts(box) == {".npmrc": "cub\n"}
+    assert "1 file" in said(capfd)
+
+
+def test_every_attach_copies_before_the_provision_command_runs(box, cub, put):
+    put("repos/acme/cub/.npmrc", "cub\n")
+    session.upkeep("box", cub, existed=True)
+    assert order(box) == ["copy", "provision"] and texts(box) == {".npmrc": "cub\n"}
+
+
+def test_a_refused_copy_stops_setup_and_only_warns_on_an_attach(box, cub, home, put, capfd):
+    put("all/.fine")
+    (home / ".config/ogun/files/all/.leak").symlink_to("/etc/hosts")
+    assert base.setup("box", cub) is False
+    assert order(box) == ["copy"]
+    session.upkeep("box", cub, existed=True)
+    assert order(box) == ["copy", "copy", "provision"]
+    assert said(capfd).count("files/all/.leak") == 2
+
+
+def test_a_copy_that_fails_inside_says_why_and_stops_setup(box, cub, put, capfd):
+    put("all/.fine")
+    box.answer(["exec", "-i", "box"], stderr="tar: .fine: Cannot open: Is a directory\n", code=2, has="copy-files.sh")
+    assert base.setup("box", cub) is False
+    out = said(capfd)
+    assert "Is a directory" in out and "og box --sync" in out and order(box) == ["copy"]
+
+
+def test_a_create_refuses_before_anything_is_made(recipes, stub, put, capfd):
+    s = stub("ogun-home")
+    put("all/.fine")
+    (recipes / ".config/ogun/files/all/.leak").symlink_to("/etc/hosts")
+    d = recipes / "Projects/personal/plain"
+    assert not create.create("plain", "personal", str(d))
+    out = said(capfd)
+    assert "files/all/.leak" in out and "nothing was made" in out
+    assert not any(c[:2] == ["env", "create"] for c in s.calls) and not (d / ".sbxenv.yaml").exists()
+
+
+def test_a_create_copies_the_repos_files(recipes, stub, put):
+    s = stub("ogun-home")
+    put("repos/personal/plain/.npmrc", "plain\n")
+    create.create("plain", "personal", str(recipes / "Projects/personal/plain"))
+    assert texts(s) == {".npmrc": "plain\n"}
+
+
+def test_sync_copies_the_files_of_the_sandboxs_own_repo(box, cub, home, og, put, monkeypatch):
+    from ogun.secrets import github
+    monkeypatch.setattr(github, "token_refresh", lambda *a: True)
+    monkeypatch.setattr(create, "skills", lambda: True)
+    put("repos/acme/cub/.npmrc", "cub\n")
+    box.answer(["ls"], stdout=f"SANDBOX  AGENT  STATUS  WORKSPACE\nbox  claude  running  {cub}\n")
+    monkeypatch.chdir(home)
+    og("box", "--sync", "--no-attach")
+    assert order(box) == ["copy", "provision"] and texts(box) == {".npmrc": "cub\n"}
+
+
+def test_files_is_one_of_the_config_folders_names():
+    assert "files" in config.NAMED
+
+
+# ── inside: og's copy-files.sh ──
+
+class Inside:
+    def __init__(self, home: Path):
+        self.home = home
+        home.mkdir()
+
+    def run(self, files: dict[str, tuple[str, int]], profile: str = "") -> subprocess.CompletedProcess:
+        archive = homefiles.archive({k: homefiles.File(v.encode(), m) for k, (v, m) in files.items()})
+        return subprocess.run(["bash", "-c", SCRIPT.read_text(), SCRIPT.name, profile], input=archive, capture_output=True,
+                              env={"HOME": str(self.home), "PATH": os.environ["PATH"]}, check=False)
+
+
+@pytest.fixture
+def inside(tmp_path):
+    return Inside(tmp_path / "sandbox-home")
+
+
+def test_inside_files_land_with_their_modes_over_what_was_there(inside):
+    (inside.home / ".npmrc").write_text("old, and longer\n")
+    p = inside.run({".npmrc": ("new\n", 0o600), "a b/deep/é.txt": ("t\n", 0o644), "bin/x": ("#!/bin/sh\n", 0o755)})
+    assert p.returncode == 0, p.stderr
+    assert (inside.home / ".npmrc").read_text() == "new\n" and (inside.home / ".npmrc").stat().st_mode & 0o777 == 0o600
+    assert (inside.home / "a b/deep/é.txt").read_text() == "t\n" and os.access(inside.home / "bin/x", os.X_OK)
+
+
+def test_inside_a_link_at_the_path_is_replaced_never_written_through(inside, tmp_path):
+    (tmp_path / "mounted").write_text("the Mac's\n")
+    (inside.home / ".npmrc").symlink_to(tmp_path / "mounted")
+    assert inside.run({".npmrc": ("mine\n", 0o644)}).returncode == 0
+    assert (tmp_path / "mounted").read_text() == "the Mac's\n" and (inside.home / ".npmrc").read_text() == "mine\n"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="a sandbox has GNU tar; the Mac's replaces a linked folder")
+def test_inside_a_folder_reached_through_a_link_stays_one(inside):
+    (inside.home / "real").mkdir()
+    (inside.home / ".tool").symlink_to("real")
+    assert inside.run({".tool/c": ("c\n", 0o644)}).returncode == 0
+    assert (inside.home / ".tool").is_symlink() and (inside.home / "real/c").read_text() == "c\n"
+
+
+def test_inside_a_file_that_cant_land_fails(inside):
+    (inside.home / ".npmrc/held").mkdir(parents=True)
+    assert inside.run({".npmrc": ("x\n", 0o644)}).returncode != 0
+
+
+def test_inside_the_profile_is_written_and_goes_when_there_is_none(inside):
+    f = inside.home / ".config/sbx/og-profile"
+    assert inside.run({}, "work").returncode == 0 and f.read_text() == "work\n"
+    assert inside.run({}, "").returncode == 0 and not f.exists()

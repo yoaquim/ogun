@@ -1,0 +1,183 @@
+"""The `files` folder in og's config folder, copied into a sandbox's home: all/ into every
+sandbox, repos/<owner>/<repo>/ into that repo's, whose own file wins. Copied, never
+mounted, so a sandbox holds the files named for it and nothing that sits beside them.
+
+What's sent is the bytes og checked, read once: the folder may be in a repo some sandbox
+can write to, so a file is never read again after its check."""
+
+import io
+import os
+import shutil
+import stat
+import tarfile
+import tempfile
+import time
+from pathlib import Path
+from typing import NamedTuple
+
+from ogun.core import config, log, paths, sbx, settings
+from ogun.secrets import sshkeys
+
+SCRIPT = "copy-files.sh"
+ALL, REPOS = "all", "repos"
+JUNK = ".DS_Store"   # Finder leaves one in any folder it opens
+BESIDE = (ALL, REPOS, JUNK, ".git", ".gitignore", "README.md")   # what the folder's top may hold
+
+
+class File(NamedTuple):
+    data: bytes
+    mode: int
+
+
+Found = dict[str, tuple[str, File]]   # by path under the home: where it is, as the user named it, and the file
+
+
+class Refused(Exception):
+    """Nothing may be copied; the message names the file and says why."""
+
+
+def _name(f: str | Path) -> str:
+    return log.shown(log.path(f))
+
+
+def _unread(f: str | Path, e: OSError) -> Refused:
+    return Refused(f"{_name(f)} can't be read ({e.strerror or e})")
+
+
+def _read(real: str, named: str) -> File:
+    """A regular file's bytes and mode, from its real path: a link put there since is
+    refused, and a pipe never waited on."""
+    try:
+        with open(os.open(real, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as src:
+            mode = os.fstat(src.fileno()).st_mode
+            if not stat.S_ISREG(mode):
+                raise Refused(f"{_name(named)} isn't a file or a folder")
+            return File(src.read(), mode & 0o777)
+    except OSError as e:
+        raise _unread(named, e) from None
+
+
+def _tree(top: str, root: str, above: tuple[str, ...] = ()) -> Found:
+    """Every file under top ("" when top is one itself). A link is followed only to
+    something else in the files folder (root, its real path)."""
+    real = os.path.realpath(top)
+    if not real.startswith(root + os.sep):
+        raise Refused(f"{_name(top)} leads out of {_name(config.file('files'))} through a link, and only what's in that folder is copied")
+    if not os.path.exists(real):
+        raise Refused(f"{_name(top)} is a link to nothing")
+    if not os.path.isdir(real):
+        return {"": (top, _read(real, top))}
+    if real in above:
+        raise Refused(f"{_name(top)} is a link to a folder that holds it")
+    try:
+        names = sorted(os.listdir(real))
+    except OSError as e:
+        raise _unread(top, e) from None
+    return {os.path.join(n, rel) if rel else n: got for n in names if n != JUNK
+            for rel, got in _tree(os.path.join(top, n), root, (*above, real)).items()}
+
+
+def _folder(top: Path, root: str) -> Found:
+    """_tree of a folder that may not be there; a file in its place is refused."""
+    got = _tree(str(top), root) if os.path.lexists(top) else {}
+    if "" in got:
+        raise Refused(f"{_name(top)} isn't a folder")
+    return got
+
+
+def _misplaced(f: Path, own: Path | None) -> None:
+    """Said once: something at the folder's top og has no meaning for, and a folder named for
+    the repo alone. That one is never guessed at: repos/acme holds the repos of acme, and
+    a repo that is itself called acme would get them all."""
+    for n in sorted(os.listdir(f)):
+        if n not in BESIDE:
+            config.once(f"files/{n}", f"{_name(f / n)} isn't copied: files go in {ALL}/, or in {REPOS}/<owner>/<repo>/ (docs/customize.md)")
+    if own is not None and not os.path.lexists(own):
+        bare = f / REPOS / own.name
+        if own.name != own.parent.name and os.path.lexists(bare):
+            config.once(f"files/{REPOS}/{own.name}", f"{_name(bare)} isn't copied: this repo's files go in {_name(own)}")
+
+
+def _unprotected(files: Found) -> None:
+    """Refused when one of them is a key protected_keys keeps out of sandboxes."""
+    if not files or not any(p.is_file() for p in sshkeys.protected_keys()):
+        return
+    if shutil.which("ssh-keygen") is None:
+        raise Refused("ssh-keygen isn't installed, so your files can't be checked for protected keys")
+    kept = sshkeys.protected_fps()
+    with tempfile.TemporaryDirectory() as t:
+        # laid out as they'll land: a locked private key is known by the .pub beside it
+        for rel, (_, file) in files.items():
+            f = Path(t, rel)
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.touch(mode=0o600)
+            f.write_bytes(file.data)
+        for rel, (named, _) in files.items():
+            why = sshkeys.barred(str(Path(t, rel)), kept)
+            if why:
+                raise Refused(f"{_name(named)} {why}")
+
+
+def plan(ws: str) -> dict[str, File]:
+    """What goes into the home of a sandbox whose workspace is ws, by its path there; {} with
+    no files folder. Raises Refused, and then none of it may go."""
+    f = config.file("files")
+    if not f.exists():
+        return {}
+    if not f.is_dir():
+        raise Refused(f"{_name(f)} isn't a folder")
+    root = os.path.realpath(f)
+    own = f / REPOS / paths.org_from_path(ws) / os.path.basename(paths.real(ws)) if ws and paths.placed(ws) else None
+    try:
+        _misplaced(f, own)
+    except OSError as e:
+        raise _unread(f, e) from None
+    files = _folder(f / ALL, root)
+    for rel, got in (_folder(own, root) if own else {}).items():
+        # the repo's own wins outright: where one has a file and the other a folder, both can't land
+        files = {r: x for r, x in files.items() if not (r == rel or r.startswith(rel + "/") or rel.startswith(r + "/"))}
+        files[rel] = got
+    _unprotected(files)
+    return {rel: file for rel, (_, file) in files.items()}
+
+
+def check(ws: str) -> bool:
+    """Whether a create from ws could copy its files, asked before anything is made."""
+    try:
+        plan(ws)
+    except Refused as e:
+        log.err(f"og: {e}; nothing was made")
+        return False
+    return True
+
+
+def archive(files: dict[str, File]) -> bytes:
+    """A tar of the files alone: a folder in it would replace a link to one inside."""
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w") as t:
+        for rel, file in files.items():
+            m = tarfile.TarInfo(rel)
+            m.size, m.mode, m.mtime = len(file.data), file.mode, int(time.time())
+            t.addfile(m, io.BytesIO(file.data))
+    return out.getvalue()
+
+
+def copy(sb: str, ws: str, say: bool = False) -> bool:
+    """The files put in the sandbox's home, and this Mac's profile name in
+    ~/.config/sbx/og-profile there, which goes in even when the files are refused: the
+    provision command may run next. False (said) when they didn't all land."""
+    try:
+        files, ok = plan(ws), True
+    except Refused as e:
+        log.warn(f"  {log.WARNING} {e}; nothing was copied")
+        files, ok = {}, False
+    p = sbx.run("exec", "-i", sb, "bash", "-c", (paths.SCRIPTS / SCRIPT).read_text(), SCRIPT, settings.profile(),
+                input=archive(files), wait="copying your files in")
+    if p.returncode:
+        what = f"copy every file from {_name(config.file('files'))} into {sb}" if files else f"write this Mac's profile name in {sb}"
+        log.warn(f"  {log.WARNING} couldn't {what}; to try again, run:", fix=log.cmd(f"og {sb} --sync"))
+        sbx.said(p)
+        return False
+    if say and files:
+        log.note(f"{len(files)} file{'' if len(files) == 1 else 's'} copied from {_name(config.file('files'))}")
+    return ok

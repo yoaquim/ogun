@@ -11,6 +11,7 @@ sandbox, its default network baseline) ship inside og. Yours live in one folder,
 | `registry.json` | the repos og knows: their owners, read-only mounts, secret grants, MCP servers and templates | no registry: no mounts, grants or MCP servers; `og project` says so |
 | `marketplaces.json` | the plugin marketplaces this Mac's sandboxes mount | no plugins |
 | `templates/` | the recipes `og template` builds sandbox images from, `<name>.sh` each | no templates: a create uses sbx's own image; `og template` says so |
+| `files/` | the files og copies into sandboxes' homes, never mounted: `all/` for every sandbox, `repos/<owner>/<repo>/` for one repo's ([single files](customize.md#single-files)) | nothing copied |
 | `appa.lock` | the OpenAPPA release sandboxes install, by version and SHA-256 | no OpenAPPA: `--appa` says so |
 | `journal.md` | what the `journal` command says to an agent, in place of og's own words ([journals](journal.md)) | og's own words |
 
@@ -25,7 +26,7 @@ what's allowed is always the content of one table. So it sets all three lists, `
 
 ## Treat these as code
 
-These files decide what sandboxes get: a change to the registry, a recipe or a pin deserves
+These files decide what sandboxes get: a change to the registry, a recipe, a pin or what's in `files/` deserves
 the care a code change does. Each may be a link to a file kept elsewhere. `profile` stays a
 plain file, each Mac's own choice.
 
@@ -45,6 +46,7 @@ What they write, each optional:
 | `registry.json` | their repos: owners, mounts, grants, MCP servers ([registry](sandboxes.md)) |
 | `marketplaces.json` | the plugin marketplaces their sandboxes mount |
 | `templates/` | their recipes, `<name>.sh` each ([templates](templates.md)) |
+| `files/` | the config files their sandboxes get, for all of them or one repo's ([single files](customize.md#single-files)) |
 | `appa.lock` | the OpenAPPA release to install, if they use it |
 
 Tab completion for `og` is `completion.bash`, sourced from their shell profile, zsh's or bash's;
