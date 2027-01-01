@@ -562,6 +562,15 @@ def test_inside_files_land_with_their_modes_over_what_was_there(inside):
     assert (inside.home / "a b/deep/é.txt").read_text() == "t\n" and os.access(inside.home / "bin/x", os.X_OK)
 
 
+def test_inside_a_files_mode_is_kept_whole_whatever_the_umask(inside):
+    was = os.umask(0o077)
+    try:
+        assert inside.run({".shared": ("x\n", 0o664)}).returncode == 0
+    finally:
+        os.umask(was)
+    assert (inside.home / ".shared").stat().st_mode & 0o777 == 0o664
+
+
 def test_inside_a_link_at_the_path_is_replaced_never_written_through(inside, tmp_path):
     (tmp_path / "mounted").write_text("the Mac's\n")
     (inside.home / ".npmrc").symlink_to(tmp_path / "mounted")
