@@ -82,7 +82,12 @@ def test_text_piped_in_becomes_an_entry_og_can_read(cub, monkeypatch):
                                            ("https://secret@git.example:8443/till.git/", "till"),
                                            ("https://user:sec/ret@git.example/till.git", "till"),
                                            ("https://git.example/group/acme/till.git", "acme/till"),
-                                           ("git@git.example:/till.git", "till"), ("/srv/git/till.git", "git/till")])
+                                           ("git@git.example:/till.git", "till"), ("/srv/git/till.git", "git/till"),
+                                           ("https://git.example/acme/till.git?token=sec/ret", "acme/till"),
+                                           ("https://git.example/acme/till.git/#secret", "acme/till"),
+                                           # where the login ends can't be told, so it's the folder's name
+                                           ("https://git.example/acme/till.git?token=sec@ret", "shop"),
+                                           ("https://user:sec#ret@git.example/acme/till.git", "shop")])
 def test_an_entry_names_its_repo_never_a_secret_in_its_url(cub, url, repo):
     subprocess.run(["git", "init", "-q", str(cub.cwd)], check=True)
     if url:
@@ -102,6 +107,17 @@ def test_read_shows_this_sandboxs_own_entries_newest_last(cub):
         cub.run(text=t)
     out = cub.run("read", "2").stdout
     assert "one" not in out and out.index("two") < out.index("three")
+
+
+def test_an_entry_after_a_write_cut_short_is_kept(cub, monkeypatch):
+    cub.run(text="one")
+    with cub.file.open("a") as f:
+        f.write('{"t":"2026-12-01T10:00')
+    assert cub.run(text="two").returncode == 0 and cub.run(text="three").returncode == 0
+    monkeypatch.setenv("OG_EXCHANGE", str(cub.ex))
+    got = journals.read("cub")
+    assert [e["text"] for e in got.entries] == ["one", "two", "three"] and "1 line that" in got.problem
+    assert "\n\n" not in cub.file.read_text()
 
 
 def test_an_entry_over_its_cap_is_refused_whole(cub):

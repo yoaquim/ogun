@@ -26,8 +26,9 @@ on() { [[ "$shared" == /* && -f "$shared/.journals-on" ]]; }
 # URL, which can hold a password
 repo() {
   local u o
-  if u=$(git remote get-url origin 2>/dev/null) && [[ "$u" == */* ]]; then
-    u=${u%/}; u=${u%.git}
+  # an @ past a ? or # could end a login or be in a token: then the folder's name will do
+  if u=$(git remote get-url origin 2>/dev/null) && [[ "$u" == */* && "$u" != *[?#]*@* ]]; then
+    u=${u%%[?#]*}; u=${u%/}; u=${u%.git}
     # the host and any login go first, so neither can pass for an owner
     if [[ "$u" == *://* ]]; then u=${u#*://}; u=${u##*@}; u=${u#*/}; fi
     o=""; [[ "$u" == */* ]] && { o=${u%/*}; o=${o##*[:/]}; }
@@ -50,6 +51,8 @@ add() {   # <file holding the text>
   # one writer at a time: two sessions' entries must not interleave
   exec 9>> "$file" || die "couldn't write in $dir"
   if command -v flock >/dev/null; then flock 9; fi
+  # a write cut short left no newline: end its line, or this entry is lost with it
+  if [[ -n "$(tail -c 1 "$file")" ]]; then echo >&9; fi
   size=$(wc -c < "$file")
   (( size + $(printf '%s' "$line" | wc -c) < JOURNAL_MAX )) || die "the journal is full; the person you work with can export and clear it with og journal. Nothing was written"
   printf '%s\n' "$line" >&9 || die "couldn't write in $dir"
