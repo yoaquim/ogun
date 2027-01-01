@@ -13,7 +13,7 @@ def _listing(who: str, own_too: bool = False) -> int:
     (--sbx): sbx's own rules as well, marked."""
     rules = ruletable.read_rules()
     if rules is None:
-        log.err("og net: sbx policy ls failed — no rules to show")
+        log.err("og net: couldn't read sbx's rules — none to show")
         return 1
     scopes = {"all"} if who == "--all" else {"all", f"sandbox:{who}"}
     rows, seen, hidden = [], set(), 0
@@ -69,7 +69,7 @@ def _remove(scope: list[str], who: str, hosts: list[str], repos: list[str]) -> i
     and each repo's push, by their ids: only those, every other rule as it was."""
     rules = ruletable.read_rules()
     if rules is None:
-        log.err("og net: sbx policy ls failed — nothing removed")
+        log.err("og net: couldn't read sbx's rules — nothing removed")
         return 1
     want = "all" if not scope else f"sandbox:{who}"
     where = who if scope else "every sandbox"

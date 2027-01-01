@@ -45,23 +45,53 @@ def allow_twice(*args: str) -> bool:
 
 # ── sbx's rule table ──
 
+# a row's cells, and the header's names, are set apart by two spaces or more: a name or
+# a cell may hold one ("CREATED VIA", a status of several words)
+_CELLS = re.compile(r" {2,}")
+# the columns og reads, by sbx's names for them
+_COLUMNS = {"via": "CREATED VIA", "scope": "APPLIES TO", "id": "RULE_ID", "type": "TYPE", "method": "METHOD",
+            "path": "PATH", "decision": "DECISION", "res": "RESOURCES"}
+
+
 def read_rules() -> list[dict] | None:
     """Every network rule sbx lists (`policy ls --wide`): of type network (a host)
     or http (a host limited to a method and a path: a read-only allow, a push),
     with its id, scope (all or sandbox:<name>), how it came (default, kit,
     added, approval), decision, method, path and resources; None when sbx didn't
-    answer. A rule is a row; its further resources are indented lines under it."""
+    answer or its table can't be placed. A rule is a row; its further resources are
+    indented lines under it. Each cell is found by its column's name in the header,
+    so a column sbx adds or moves changes nothing; a header without one og reads, a
+    row of another width, an indented line that is no single resource under a row,
+    or text under no header are a table og can't read, never an empty list, which
+    would read as no rule at all. Only no output is no rules."""
     p = sbx.run("policy", "ls", "--wide")
     if p.returncode != 0:
         return None
-    out: list[dict] = []
+    at: dict[str, int] | None = None
+    width = 0
+    out: list[dict | None] = []
     for line in (p.stdout or "").splitlines():
-        f = line.split()
-        if line[:1].islower() and len(f) >= 13:
-            out.append({"scope": f[2], "via": f[1], "id": f[-7], "type": f[-6], "method": f[-5], "path": f[-4],
-                        "decision": f[-3], "res": [f[-1]]} if f[-6] in ("network", "http") else None)
-        elif out and out[-1] and f and line[:1] == " ":
-            out[-1]["res"].append(f[-1])
+        cells = _CELLS.split(line.strip())
+        if at is None and _COLUMNS["id"] in cells:
+            if any(name not in cells for name in _COLUMNS.values()):
+                return None
+            at, width = {k: cells.index(name) for k, name in _COLUMNS.items()}, len(cells)
+        elif at is None or not line.strip():
+            continue
+        # a row: any line under the header that isn't indented, whatever its first cell starts with
+        elif not line[:1].isspace():
+            if len(cells) != width:
+                return None
+            r = {k: cells[i] for k, i in at.items()}
+            out.append({**r, "res": [r["res"]]} if r["type"] in ("network", "http") else None)
+        # a further resource: one cell, under a row (a row whose first cell is blank is neither)
+        elif not out or len(cells) != 1:
+            return None
+        elif out[-1]:
+            out[-1]["res"].append(cells[0])
+    # text with no header og knows is no table of no rules
+    if at is None and (p.stdout or "").strip():
+        return None
     return [r for r in out if r]
 
 
@@ -75,12 +105,17 @@ def _covers(host: str, res: str) -> bool:
     return fnmatch.fnmatchcase(h, res.lower()) or fnmatch.fnmatchcase(h, res.removesuffix(":443"))
 
 
-def rule_notes(kind: str, sb: str, hosts: list[str]) -> None:
+def rule_notes(kind: str, sb: str, hosts: list[str]) -> bool:
     """After `og allow`, one line for each host an existing rule undercuts.
     blocked: a block (for every sandbox, or this one) also covers it, and a block
     wins over an allow. full: a --read-only allow, but the same scope already
-    allows the whole host. Says how to fix it; removes nothing."""
-    rows = [(r["scope"], res) for r in read_rules() or []
+    allows the whole host. Says how to fix it; removes nothing. False when sbx's
+    rules couldn't be read (said): nothing was checked, and a second kind needn't try."""
+    rules = read_rules()
+    if rules is None:
+        log.warn(f"  {log.WARNING} couldn't read sbx's rules, so whether another rule undercuts {', '.join(hosts)} wasn't checked", err=True)
+        return False
+    rows = [(r["scope"], res) for r in rules
             if (r["decision"] == "deny" if kind == "blocked" else r["type"] == "network" and r["decision"] == "allow")
             for res in r["res"]]
     for h in hosts:
@@ -98,6 +133,7 @@ def rule_notes(kind: str, sb: str, hosts: list[str]) -> None:
             else:
                 log.warn(f"  {log.WARNING} {h} is also allowed for everything{f' for {sb}' if sb else ''}, so reading only has no effect — to leave only reading:",
                          err=True, fix=f"{rm}, then {log.cmd(f'og net {sb or "--all"} {shlex.quote(h)} --read-only')}")
+    return True
 
 
 # ── og allow ──
