@@ -11,9 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from ogun.core import paths
+from ogun.core import paths, settings
 from ogun.exchange import journals
-from ogun.sandbox import base, envfile, guide, session
+from ogun.sandbox import base, create, envfile, guide, session
 from ogun.secrets import sshkeys
 
 SCRIPT, INSTALL = paths.SCRIPTS / "journal.sh", paths.SCRIPTS / "journal-install.sh"
@@ -77,7 +77,12 @@ def test_text_piped_in_becomes_an_entry_og_can_read(cub, monkeypatch):
 
 
 @pytest.mark.parametrize(("url", "repo"), [("https://user:secret@github.com/acme/shop.git", "acme/shop"),
-                                           ("git@github.com:acme/shop.git", "acme/shop"), ("", "shop")])
+                                           ("git@github.com:acme/shop.git", "acme/shop"), ("", "shop"),
+                                           ("https://user:secret@git.example/till.git", "till"),
+                                           ("https://secret@git.example:8443/till.git/", "till"),
+                                           ("https://user:sec/ret@git.example/till.git", "till"),
+                                           ("https://git.example/group/acme/till.git", "acme/till"),
+                                           ("git@git.example:/till.git", "till"), ("/srv/git/till.git", "git/till")])
 def test_an_entry_names_its_repo_never_a_secret_in_its_url(cub, url, repo):
     subprocess.run(["git", "init", "-q", str(cub.cwd)], check=True)
     if url:
@@ -238,6 +243,15 @@ def test_a_file_in_the_config_folder_replaces_the_invitation(box, home):
     (home / ".config/ogun/journal.md").write_text("Write if you like.\n")
     session.upkeep("box", "", existed=True)
     assert sent(box)[0][0] == "Write if you like."
+
+
+def test_a_create_refuses_an_unreadable_invitation_before_anything_is_made(stub, recipes):
+    s = stub()
+    (recipes / ".config/ogun/journal.md").write_bytes(b"\xff\xfe")
+    with pytest.raises(settings.Unreadable, match=r"journal\.md"):
+        create.create("box", "personal", str(recipes / "Projects/personal/plain"))
+    assert not [c for c in s.calls if c[:2] == ["env", "create"]]
+    assert not (recipes / "exchange/boxes/box").exists()
 
 
 def test_an_install_that_fails_warns_and_the_rest_goes_on(box, capfd):

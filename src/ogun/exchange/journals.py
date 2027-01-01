@@ -91,10 +91,13 @@ def _entry(name: str, line: bytes) -> dict | None:
         e = json.loads(line)
     except (ValueError, RecursionError):
         return None
-    if not isinstance(e, dict) or not isinstance(e.get("text"), str) or epoch(str(e.get("t"))) is None:
+    if not isinstance(e, dict):
         return None
-    text = e["text"]
-    return {"t": e["t"], "sandbox": name, "repo": str(e.get("repo") or "")[:200], "session": str(e.get("session") or "")[:200],
+    # only what's already a string: str() of a value nested deep enough raises
+    t, text, repo, session = (v if isinstance(v := e.get(k), str) else "" for k in ("t", "text", "repo", "session"))
+    if epoch(t) is None or not isinstance(e.get("text"), str):
+        return None
+    return {"t": t, "sandbox": name, "repo": repo[:200], "session": session[:200],
             "text": text if len(text) <= ENTRY_MAX else text[:ENTRY_MAX] + "… (cut)"}
 
 

@@ -218,7 +218,7 @@ def create(name: str, org: str, d: str, kind: str = "session", item: str = "", a
     refusal comes before anything is made."""
     from ogun import mcp
     from ogun.core import registry
-    from ogun.exchange import folders
+    from ogun.exchange import folders, journals
     from ogun.secrets import approval, github, sshkeys
     # the name, sign-in and ssh-agent refusals come before anything is reserved,
     # and so does the check of the ssh-keys folder every sandbox will mount
@@ -232,6 +232,7 @@ def create(name: str, org: str, d: str, kind: str = "session", item: str = "", a
         return False
     baseline.baseline_lists()   # a [baseline] og can't read stops here, not with the sandbox half set up
     guide.on()                  # and so does an agent_guide that's neither on nor off
+    journals.invitation()       # and a journal.md og can't read
     # secret grants: asked about before anything exists, so a "no" leaves no half-made sandbox
     given = approval.approved(d)
     sshkd = sshkeys.keys_dir()

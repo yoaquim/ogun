@@ -22,12 +22,16 @@ file="$dir/journal.jsonl"
 
 on() { [[ "$shared" == /* && -f "$shared/.journals-on" ]]; }
 
-# owner/repo from the remote, never the rest of its URL, which can hold a password
+# owner/repo from the remote, or just repo when nothing owns it; never the rest of its
+# URL, which can hold a password
 repo() {
   local u o
   if u=$(git remote get-url origin 2>/dev/null) && [[ "$u" == */* ]]; then
-    u=${u%/}; u=${u%.git}; o=${u%/*}
-    echo "${o##*[:/]}/${u##*/}"
+    u=${u%/}; u=${u%.git}
+    # the host and any login go first, so neither can pass for an owner
+    if [[ "$u" == *://* ]]; then u=${u#*://}; u=${u##*@}; u=${u#*/}; fi
+    o=""; [[ "$u" == */* ]] && { o=${u%/*}; o=${o##*[:/]}; }
+    echo "${o:+$o/}${u##*/}"
   elif u=$(git rev-parse --show-toplevel 2>/dev/null); then
     echo "${u##*/}"
   fi

@@ -122,6 +122,30 @@ def test_lines_that_arent_entries_are_skipped_and_said(og, ex):
     assert code == 0 and [e["text"] for e in json.loads(out)] == ["ok"] and "5 lines" in err
 
 
+def odd(field, value) -> str:
+    """An entry's line with one field's value as given, in JSON."""
+    entry = {"t": "2026-12-01T10:00:00Z", "repo": "r", "session": "s", "text": "odd"}
+    return json.dumps(entry | {field: 0}).replace(f'"{field}": 0', f'"{field}": {value}') + "\n"
+
+
+@pytest.mark.parametrize("field", ["repo", "session"])
+def test_a_repo_or_session_that_isnt_text_is_left_out(og, ex, field):
+    put(ex, "cub", raw=odd(field, '{"a": 1}') + odd(field, "[7]") + odd(field, "7"))
+    assert [e[field] for e in json.loads(og("journal", "--json")[1])] == ["", "", ""]
+
+
+@pytest.mark.parametrize("field", ["t", "repo", "session"])
+def test_a_deeply_nested_field_stops_no_other_journal(og, ex, field):
+    """json.loads takes a nesting that str() of it can't. How deep depends on the stack, so
+    it's met on the way up."""
+    put(ex, "fern", ("2026-12-02T10:00:00Z", "fine"))
+    put(ex, "cub")
+    for depth in range(5000, 120000, 5000):
+        (ex / "journals/cub" / journals.FILE).write_text(odd(field, "[" * depth + "]" * depth))
+        entries, _ = journals.feed(["cub", "fern"])
+        assert entries[-1]["text"] == "fine" and all(e[field] == "" for e in entries[:-1])
+
+
 @pytest.mark.parametrize("kind", ["link", "hardlink", "fifo", "folder"])
 def test_anything_but_a_plain_file_in_its_place_is_never_read(og, ex, home, kind):
     put(ex, "fern", ("2026-12-02T10:00:00Z", "fine"))
