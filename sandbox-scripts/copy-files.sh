@@ -12,4 +12,6 @@ fi
 # tar replaces a file or a link at a path rather than writing through it: what a link there
 # points at (a mounted file, one in a repo) isn't og's to change. -P: a folder reached through
 # a link is one, wherever it leads; og made every path here, and none starts with / or has ..
-exec tar -P -xf - -C "$HOME"
+tar -P -xf - -C "$HOME" && exit 0
+echo "if a path named above was a file and is now a folder, or the other way round, remove it in the sandbox first" >&2
+exit 1

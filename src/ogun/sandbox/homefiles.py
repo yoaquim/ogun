@@ -21,6 +21,7 @@ from ogun.secrets import sshkeys
 SCRIPT = "copy-files.sh"
 ALL, REPOS = "all", "repos"
 SSH_CONFIG = ".ssh/config"
+SSH_WRITES = (".ssh", ".config/git/config")   # where sandbox-ssh.sh writes, under the home
 JUNK = ".DS_Store"   # Finder leaves one in any folder it opens
 BESIDE = (ALL, REPOS, JUNK, ".git", ".gitignore", "README.md")   # what the folder's top may hold
 
@@ -94,10 +95,24 @@ def _tree(top: str, root: str, above: tuple[str, ...] = ()) -> Found:
 
 
 def _folder(top: Path, root: str) -> Found:
-    """_tree of a folder that may not be there; a file in its place is refused."""
-    got = _tree(str(top), root) if os.path.lexists(top) else {}
+    """_tree of a folder that may not be there. One og can't reach isn't taken for absent: a
+    file in its place, or in that of a folder above it, a link there to nothing, or a folder
+    og may not look in."""
+    f = config.file("files")
+    for at in (*(u for u in reversed(top.parents) if f in u.parents), top):
+        try:
+            os.lstat(at)
+        except FileNotFoundError:
+            return {}
+        except OSError as e:
+            raise _unread(at, e) from None
+        if at != top and not at.exists():
+            raise Refused(f"{_name(at)} is a link to nothing")
+        if at != top and not at.is_dir():
+            raise Refused(f"{_name(at)} is not a folder")
+    got = _tree(str(top), root)
     if "" in got:
-        raise Refused(f"{_name(top)} isn't a folder")
+        raise Refused(f"{_name(top)} is not a folder")
     return got
 
 
@@ -139,6 +154,17 @@ def _unprotected(files: Found) -> None:
         raise Refused(f"your files can't be checked for protected keys ({e.strerror or e})") from None
 
 
+def _own(f: Path, ws: str) -> Path | None:
+    """The folder of the repo at ws, in the files folder f; None when ws isn't a placed repo."""
+    return f / REPOS / paths.org_from_path(ws) / os.path.basename(paths.real(ws)) if paths.placed(ws) else None
+
+
+def over_ssh(ws: str) -> bool:
+    """Whether a file for ws's sandbox may land on one og's ssh setup writes there."""
+    f = config.file("files")
+    return any(os.path.lexists(top / p) for top in (f / ALL, _own(f, ws)) if top for p in SSH_WRITES)
+
+
 def plan(ws: str) -> dict[str, File]:
     """What goes into the home of a sandbox whose workspace is ws, by its path there; {} with
     no files folder. Raises Refused, and then none of it may go."""
@@ -147,10 +173,12 @@ def plan(ws: str) -> dict[str, File]:
         return {}
     if not f.is_dir():
         raise Refused(f"{_name(f)} isn't a folder")
-    if not ws:   # all/ alone would put everyone's file over the repo's own
+    # all/ alone would put everyone's file over the repo's own. Not a folder: sbx.workspace cuts
+    # a path short at a space
+    if not os.path.isdir(ws):
         raise Refused("og can't tell which repo this sandbox is for, so not which files it gets")
     root = os.path.realpath(f)
-    own = f / REPOS / paths.org_from_path(ws) / os.path.basename(paths.real(ws)) if paths.placed(ws) else None
+    own = _own(f, ws)
     try:
         _misplaced(f, own)
     except OSError as e:
@@ -160,7 +188,7 @@ def plan(ws: str) -> dict[str, File]:
         # the repo's own wins outright: where one has a file and the other a folder, both can't land
         files = {r: x for r, x in files.items() if not (r == rel or r.startswith(rel + "/") or rel.startswith(r + "/"))}
         files[rel] = got
-    if SSH_CONFIG in files and sshkeys.keys_dir(quiet=True):
+    if SSH_CONFIG in files and sshkeys.login_key():
         # og's ssh setup would set it aside and write its own, one more copy at every attach
         named, _ = files.pop(SSH_CONFIG)
         config.once(f"files {SSH_CONFIG}", f"{_name(named)} isn't copied: og writes that file itself, for the keys in {_name(sshkeys.keys_dir())}")

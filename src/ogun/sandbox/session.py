@@ -136,8 +136,8 @@ def upkeep(sb: str, ws: str, existed: bool) -> None:
     if p is not None and p.returncode:
         log.warn(f"  {log.WARNING} the provision command failed (provision), so the sandbox may be missing what it sets up; "
                  "to set it up again, run:", fix=log.cmd(f"og {sb} --sync"))
-    if config.file("files").exists():
-        base.ssh_keys(sb)   # a copied file may have replaced one it adds to (git's signing settings, known_hosts)
+    if homefiles.over_ssh(ws):   # not at every attach: it takes the keys away and puts them back, and another session may be using them
+        base.ssh_keys(sb)
     if ws:
         https_remotes(sb, ws, say=False)
         pushrules.push_rules(sb, ws, say=False, quiet=True)   # again: a remote added since gets its rule

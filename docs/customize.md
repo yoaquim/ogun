@@ -105,18 +105,19 @@ what's there into the sandbox's home and never mounts it. Where a file sits says
   repo's own file wins over the one in `all/`.
 - **When.** At create, on every attach and with `--sync`, before the provision command, so that
   can use them. Each copy replaces the file inside, whatever was changed there. A file you take
-  out of the folder stays in the sandboxes that have it.
+  out of the folder stays in the sandboxes that have it. If a path changes from a file to a
+  folder, or back, the copy fails until you remove the old one in the sandbox.
 - **Links.** A link to something else in `files/` is copied as what it points to, and `files`
-  may itself be a link. A link that leads out of the folder stops the copy.
+  may itself be a link. A link that leads out of the folder, or to nothing, stops the copy.
 - **Keys.** So does a key [`protected_keys`](appendix/flags-and-env.md#settings) keeps out, and a locked private
-  key og can't tell from one: put its `.pub` beside it.
+  key og can't tell from one: put it in a file of its own, with its `.pub` beside it.
 - **A stopped copy copies nothing**, and names the file. It stops a create before anything is
   made, and a `--sync`; on a plain attach it warns and the session still starts.
 
-Files keep their permissions; an empty folder isn't copied. With the
-[ssh keys folder](sandboxes.md#ssh-no-agent-keys-on-purpose) in use, a `.ssh/config` is left out,
-since og writes that file itself, and ssh is set up again after each copy, so a git config
-copied in keeps commit signing.
+Files keep their permissions; an empty folder isn't copied. With a
+login key in the [ssh keys folder](sandboxes.md#ssh-no-agent-keys-on-purpose), a `.ssh/config` is
+left out, since og writes that file itself. After a copy with a git config or anything in `.ssh/`,
+ssh is set up again, so commit signing stays on.
 
 Keep secrets out of here too: a sandbox's agent can read whatever is copied in. They go through
 `og pass` ([Secrets](secrets.md)).

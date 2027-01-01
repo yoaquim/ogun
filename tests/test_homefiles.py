@@ -117,6 +117,27 @@ def test_with_no_known_workspace_nothing_is_copied_lest_everyones_file_replace_t
     refused(box, "", capfd, "which repo")
 
 
+def test_a_workspace_that_isnt_a_folder_is_not_known_either(box, home, put, capfd):
+    # sbx's list is read at its spaces: a repo in "My Projects" comes back cut short
+    put("all/.npmrc", "everyone\n")
+    refused(box, str(home / "My"), capfd, "which repo")
+
+
+def test_a_repo_with_a_space_in_its_path_never_gets_everyones_file_over_its_own(box, home, og, registry, put, monkeypatch):
+    from ogun.secrets import github
+    monkeypatch.setattr(github, "token_refresh", lambda *a: True)
+    monkeypatch.setattr(create, "skills", lambda: True)
+    d = home / "My Projects/cub"
+    d.mkdir(parents=True)
+    registry({"cub": {"owner": "acme", "path": str(d)}})
+    put("all/.npmrc", "everyone\n")
+    put("repos/acme/cub/.npmrc", "cub\n")
+    box.answer(["ls"], stdout=f"SANDBOX  AGENT  STATUS  WORKSPACE\nbox  claude  running  {d}\n")
+    monkeypatch.chdir(home)
+    og("box", "--sync", "--no-attach")
+    assert copies(box) and all(sent(box, i) == {} for i in range(len(copies(box))))
+
+
 def test_a_repo_the_registry_places_by_path_gets_its_owners_folder(box, home, registry, put):
     (home / "elsewhere/cub").mkdir(parents=True)
     registry({"cub": {"owner": "acme", "path": "~/elsewhere/cub"}})
@@ -161,6 +182,30 @@ def test_a_link_out_of_the_folder_stops_the_copy(box, cub, home, put, capfd, tar
         return
     (files / "all/.leak").symlink_to(home / "outside" / ("secret" if target == "file" else ""))
     refused(box, cub, capfd, "files/all/.leak")
+
+
+@pytest.mark.parametrize("at", ["repos", "repos/acme", "repos/acme/cub"])
+@pytest.mark.parametrize("what", ["a link to nothing", "a file"])
+def test_a_repos_folder_og_cant_reach_stops_the_copy_never_taken_for_absent(box, cub, home, put, capfd, at, what):
+    put("all/.npmrc", "everyone\n")
+    f = home / ".config/ogun/files" / at
+    f.parent.mkdir(parents=True, exist_ok=True)
+    if what == "a file":
+        f.write_text("x\n")
+    else:
+        f.symlink_to("gone")
+    refused(box, cub, capfd, f"files/{at} is")
+
+
+def test_a_repos_folder_og_may_not_look_in_stops_the_copy(box, cub, home, put, capfd):
+    put("all/.npmrc", "everyone\n")
+    put("repos/acme/cub/.npmrc", "cub\n")
+    shut = home / ".config/ogun/files/repos"
+    shut.chmod(0)
+    try:
+        refused(box, cub, capfd, "files/repos")
+    finally:
+        shut.chmod(0o755)
 
 
 def test_a_link_to_a_folder_beside_it_whose_name_starts_the_same_is_outside(box, cub, home, put, capfd):
@@ -349,9 +394,21 @@ def test_an_attach_that_copies_files_sets_ssh_up_again_after_them(box, cub, home
     assert len(ssh) == 1 and ssh[0] > max(i for i, c in enumerate(box.calls) if c[-1] == "run-me") > copies(box)[-1]
 
 
+@pytest.mark.parametrize("rel,again", [("all/.npmrc", False), ("repos/acme/widgets/.ssh/known_hosts", False),
+                                       ("all/.ssh/known_hosts", True), ("repos/acme/cub/.config/git/config", True)])
+def test_an_attach_sets_ssh_up_again_only_when_a_copied_file_is_one_it_writes(box, cub, home, put, rel, again):
+    # it takes the keys away and puts them back, which another session there may be using
+    keygen(home / "ssh/sandbox/deploy")
+    put(rel)
+    session.upkeep("box", cub, existed=True)
+    assert any("sandbox-ssh.sh" in c for c in box.calls) is again
+
+
 def test_an_ssh_config_stays_out_when_og_writes_its_own_said_once(box, cub, home, put, capfd):
     put("all/.ssh/config", "Host x\n")
     assert homefiles.copy("box", cub) and set(sent(box)) == {".ssh/config"}
+    keygen(home / "ssh/sandbox/signing")   # signs only: og writes no config for it
+    assert homefiles.copy("box", cub) and set(sent(box)) == {".ssh/config"} and said(capfd) == ""
     keygen(home / "ssh/sandbox/deploy")
     assert homefiles.copy("box", cub) and homefiles.copy("box", cub)
     assert sent(box) == {} and said(capfd).count("files/all/.ssh/config isn't copied") == 1
@@ -455,6 +512,14 @@ def test_inside_a_folder_reached_through_a_link_stays_one(inside, tmp_path, to):
 def test_inside_a_file_that_cant_land_fails(inside):
     (inside.home / ".npmrc/held").mkdir(parents=True)
     assert inside.run({".npmrc": ("x\n", 0o644)}).returncode != 0
+
+
+@pytest.mark.parametrize("was,now", [(".tool", ".tool/config"), (".tool/config", ".tool")], ids=["a file, now a folder", "a folder, now a file"])
+def test_inside_a_path_that_changed_between_a_file_and_a_folder_fails_saying_to_remove_it(inside, was, now):
+    assert inside.run({was: ("old\n", 0o644)}).returncode == 0
+    p = inside.run({now: ("new\n", 0o644)})
+    assert p.returncode != 0 and b".tool" in p.stderr and b"remove it in the sandbox" in p.stderr
+    assert (inside.home / was).read_text() == "old\n"
 
 
 def test_inside_the_profile_is_written_and_goes_when_there_is_none(inside):
