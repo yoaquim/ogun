@@ -212,6 +212,35 @@ def has_token(name: str) -> bool:
     return any(len(f) > 2 and f[1] == "service" and f[2] == "github" for f in (line.split() for line in p.stdout.splitlines()))
 
 
+def _hand_over(name: str, org: str, tok: str, it: str) -> bool:
+    """The token given to sbx for the sandbox, and its owner and item recorded: if the
+    profile is corrected later, the same owner resolves to a different item and the
+    token must be replaced (attach compares this record)."""
+    f, given = log.path(records.record_file(name)), False
+    try:
+        with records.setting_token():
+            was = records.forget_token(name)
+            # -f: replace an old token after rotation
+            p = sbx.run("secret", "set", "-f", "github", "--sandbox", name, "-t", tok, hide=tok, wait=f"giving {name} its token")
+            given = p.returncode == 0
+            if given:
+                records.record_token(name, org, it)
+            elif any(was):
+                records.record_token(name, *was)   # it still holds the one it had
+    except OSError as e:
+        why = e.strerror or e
+        if given:
+            log.err(f"og: {name} has {org}'s token now, but og couldn't record that in {f} ({why}); once that's fixed, set it again:",
+                    fix=log.cmd(f"og {name} --item {it}"))
+        else:
+            log.err(f"og: {name} didn't get {org}'s token: og couldn't save its record, {f} ({why})")
+        return False
+    if not given:
+        log.err(f"og: sbx couldn't set {name}'s GitHub token")
+        sbx.said(p, hide=tok)
+    return given
+
+
 def set_token(name: str, org: str, it: str = "") -> bool:
     """The owner's token from 1Password (unlocked from this terminal) into the
     sandbox's own github secret, and a record of which owner and item filled it:
@@ -245,20 +274,7 @@ def set_token(name: str, org: str, it: str = "") -> bool:
         log.err(f"og: 1Password returned no token for '{cands[0]}' (the unlock cancelled, no terminal for the prompt, "
                 f"or no such item in vault '{vault()}'); to create it, run:", fix=log.cmd(f"og token {org}"))
         return False
-    # -f: replace an old token after rotation
-    p = sbx.run("secret", "set", "-f", "github", "--sandbox", name, "-t", tok, hide=tok, wait=f"giving {name} its token")
-    if p.returncode:
-        log.err(f"og: sbx couldn't set {name}'s GitHub token")
-        sbx.said(p, hide=tok)
-        return False
-    # which owner this sandbox holds AND which item filled it: if the profile is
-    # corrected later, the same owner resolves to a different item and the
-    # token must be replaced (attach compares this record)
-    try:
-        records.record_token(name, org, used)
-    except OSError as e:
-        log.err(f"og: {name} has {org}'s token now, but og couldn't record that in {log.path(f)} ({e.strerror or e}), so its "
-                "next attach may not replace it; once that's fixed, set it again:", fix=log.cmd(f"og {name} --item {used}"))
+    if not _hand_over(name, org, tok, used):
         return False
     record_expiry(org, tok)
     return True

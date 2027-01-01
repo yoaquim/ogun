@@ -576,6 +576,20 @@ def test_more_grants_add_to_the_list_one_for_the_same_scope_and_variable_replace
 
 # ── catching up on attach: a create that stopped early, or a grant declared since ──
 
+def test_a_grant_another_run_records_meanwhile_stays(world, monkeypatch):
+    """Lost from the record, it would be live with nothing left to revoke it."""
+    recorded(world)
+    real = records.update
+
+    def other_first(*a, **k):
+        monkeypatch.setattr(records, "update", real)
+        assert grants.facts("sb1", [ALL_TYPE])
+        return real(*a, **k)
+    monkeypatch.setattr(records, "update", other_first)
+    assert grants.facts("sb1", [ORDERS])
+    assert sorted(rec_envs()) == ["ORDERS_API_KEY", "TYPE_KEY"]
+
+
 def test_an_attach_applies_only_the_approved_grants_its_record_doesnt_show_and_records_them(world, fakes):
     world.approve(ALL_TYPE, ORDERS)
     recorded(world, "", "personal/orders", ALL_TYPE)

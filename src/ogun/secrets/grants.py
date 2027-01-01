@@ -45,8 +45,8 @@ def egress_drop(sb: str, also: list[str], hosts: list[str]) -> None:
             r = records.read_record(sb)
             if any(isinstance(e, dict) and e.get("host") == h for e in _list(r, "registry_egress")):
                 try:
-                    records.update(sb, registry_egress=[e for e in r["registry_egress"]
-                                                        if not (isinstance(e, dict) and e.get("host") == h)])
+                    records.update(sb, lambda r, h=h: {"registry_egress": [
+                        e for e in _list(r, "registry_egress") if not (isinstance(e, dict) and e.get("host") == h)]})
                 except OSError:
                     log.warn(f"  {log.WARNING} {h}: reading it may not come back by itself; allow it again:", err=True,
                              fix=log.cmd(f"og allow {sb} {h} --read-only"))
@@ -137,6 +137,21 @@ def apply_one(sb: str, g: str, every: str, listing: str, vault: str, kept: list[
     return False
 
 
+def _merged(have: list, applied: list[str], gone: set[tuple[str, str]]) -> list:
+    """The record's grants without the gone ones, each applied one in its entry's place or added."""
+    have = [h for h in have if not (isinstance(h, dict) and (h.get("scope"), h.get("env")) in gone)]
+    for g in (x.split("\t") for x in applied):
+        if len(g) == 5:
+            new = {"scope": g[0], "env": g[1], "hosts": g[2].split(","), "source": f"op://{approval.grants_vault()}/{g[3]}/{g[4]}"}
+            key = (new["scope"], new["env"])
+            at = [i for i, h in enumerate(have) if isinstance(h, dict) and (h.get("scope"), h.get("env")) == key]
+            if at:
+                have[at[0]] = new
+            else:
+                have.append(new)
+    return have
+
+
 def facts(name: str, applied: list[str], revoked: list[tuple[str, str]] = ()) -> bool:
     """Grants actually applied, added to the sandbox's record (one for the same
     scope and variable replaces its entry), and revoked ones (scope, env)
@@ -145,22 +160,7 @@ def facts(name: str, applied: list[str], revoked: list[tuple[str, str]] = ()) ->
     if not naming.name_ok(name):
         return False
     try:
-        r = records.read_record(name)
-        if r is None:
-            raise ValueError("no readable record")
-        have = r.get("secrets") if isinstance(r.get("secrets"), list) else []
-        gone = set(revoked)
-        have = [h for h in have if not (isinstance(h, dict) and (h.get("scope"), h.get("env")) in gone)]
-        for g in (x.split("\t") for x in applied):
-            if len(g) == 5:
-                new = {"scope": g[0], "env": g[1], "hosts": g[2].split(","), "source": f"op://{approval.grants_vault()}/{g[3]}/{g[4]}"}
-                key = (new["scope"], new["env"])
-                at = [i for i, h in enumerate(have) if isinstance(h, dict) and (h.get("scope"), h.get("env")) == key]
-                if at:
-                    have[at[0]] = new
-                else:
-                    have.append(new)
-        records.update(name, secrets=have)
+        records.update(name, lambda r: {"secrets": _merged(_list(r, "secrets"), applied, set(revoked))})
     except (OSError, ValueError, AttributeError, TypeError):
         log.warn(f"  {log.WARNING} could not record this sandbox's secret grants", err=True)
         return False

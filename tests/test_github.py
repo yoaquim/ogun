@@ -3,6 +3,7 @@ registry entry, under that same owner, names another GitHub account; and the
 line you audit at create, saying where the owner came from."""
 
 import json
+import threading
 
 import pytest
 
@@ -294,13 +295,61 @@ def test_a_record_og_cant_read_is_kept_and_no_token_set_that_it_couldnt_note(tk,
     assert "can't read ~/.local/state/ogun/sandboxes/tk.json" in capfd.readouterr().err
 
 
-def test_a_token_set_but_not_recorded_is_a_failure_that_says_how_to_set_it_again(tk, capfd, monkeypatch):
+def test_a_token_set_but_not_recorded_leaves_its_owner_unknown_and_says_how_to_set_it_again(tk, capfd, monkeypatch):
+    tk.record("acme", "github-pat-acme-desk")
+    save, n = files.write_json, []
+
+    def full(*a, **k):
+        n.append(1)
+        if len(n) > 1:   # the disk fills once sbx has the token
+            raise OSError("disk full")
+        save(*a, **k)
+    monkeypatch.setattr(files, "write_json", full)
+    assert not github.set_token("tk", "umbrella", "github-pat-umbrella-desk")
+    assert tk.set_to("github-pat-umbrella-desk") and tk.rec() == "/"   # never acme's, which attach would trust
+    err = capfd.readouterr().err
+    assert "couldn't record" in err and "og tk --item github-pat-umbrella-desk" in err
+
+
+def test_a_record_that_cant_be_saved_gets_no_token(tk, capfd, monkeypatch):
+    tk.record("acme", "github-pat-acme-desk")
+
     def full(*_, **__):
         raise OSError("disk full")
     monkeypatch.setattr(files, "write_json", full)
     assert not github.set_token("tk", "umbrella", "github-pat-umbrella-desk")
-    err = capfd.readouterr().err
-    assert "couldn't record" in err and "og tk --item github-pat-umbrella-desk" in err
+    assert tk.sets() == [] and tk.rec() == "acme/github-pat-acme-desk"
+    assert "disk full" in capfd.readouterr().err
+
+
+def test_a_set_sbx_refuses_keeps_the_owner_it_had_a_cut_off_one_is_unknown(tk, monkeypatch):
+    tk.sbx(set_code=1)
+    tk.record("acme", "github-pat-acme-desk")
+    assert not github.set_token("tk", "umbrella", "github-pat-umbrella-desk")
+    assert tk.rec() == "acme/github-pat-acme-desk"
+
+    def ctrl_c(*_, **__):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(github.sbx, "run", ctrl_c)
+    with pytest.raises(KeyboardInterrupt):
+        github.set_token("tk", "umbrella", "github-pat-umbrella-desk")
+    assert tk.rec() == "/"
+
+
+def test_two_runs_setting_one_sandboxs_token_leave_the_record_naming_the_last(tk, monkeypatch):
+    run, other = github.sbx.run, []
+
+    def while_setting(*a, **k):
+        p = run(*a, **k)
+        if a[:2] == ("secret", "set") and not other:
+            other.append(threading.Thread(target=github.set_token, args=("tk", "umbrella", "github-pat-umbrella-desk")))
+            other[0].start()
+            other[0].join(0.5)   # all the time it would need, were it let in
+        return p
+    monkeypatch.setattr(github.sbx, "run", while_setting)
+    assert github.set_token("tk", "acme", "github-pat-acme-desk")
+    other[0].join(10)
+    assert tk.sets()[-1][-1] == "tok-github-pat-umbrella-desk" and tk.rec() == "umbrella/github-pat-umbrella-desk"
 
 
 # ── when a token dies: GitHub's own date, whenever og reads the token ──

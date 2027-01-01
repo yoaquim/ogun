@@ -72,7 +72,7 @@ def record_appa(name: str) -> bool:
     """OpenAPPA in the sandbox's record, at the pinned version: attach then
     starts clappa (session.start)."""
     try:
-        records.update(name, appa={"version": appa.lock("version")})
+        records.update(name, lambda _: {"appa": {"version": appa.lock("version")}})
     except (OSError, ValueError, AttributeError, TypeError):
         return False
     return True

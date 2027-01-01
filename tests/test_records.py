@@ -69,7 +69,7 @@ def test_an_update_changes_only_its_own_fields_as_the_file_is_by_then(folder):
     (folder / "web.json").write_text(json.dumps({"sandbox": "web", "secrets": []}))
     records.read_record("web")
     records.record_token("web", "acme", "i")
-    records.update("web", registry_egress=[])
+    records.update("web", lambda r: {"registry_egress": []})
     assert raw("web") == {"sandbox": "web", "secrets": [], "token": {"owner": "acme", "item": "i"}, "registry_egress": []}
 
 
@@ -77,7 +77,7 @@ def test_there_is_no_updating_a_create_record_that_isnt_there(folder):
     records.record_token("bare", "acme", "i")
     for name in ("gone", "bare"):
         with pytest.raises(OSError):
-            records.update(name, secrets=[])
+            records.update(name, lambda r: {"secrets": []})
     assert not records.record_file("gone").exists() and "secrets" not in raw("bare")
 
 

@@ -563,6 +563,21 @@ def test_the_owner_gate_holds_for_egress(web, owner, where):
     assert no_allow(s.calls)
 
 
+def test_a_host_another_run_records_meanwhile_stays(web, monkeypatch):
+    from ogun.core import records
+    real, theirs = records.update, {"host": "up.example.com", "write": False, "for": "", "scope": "web"}
+
+    def other_first(*a, **k):
+        monkeypatch.setattr(records, "update", real)
+        f = web[2] / "sandboxes/box.json"
+        r = json.loads(f.read_text())
+        f.write_text(json.dumps({**r, "registry_egress": [*r.get("registry_egress", []), theirs]}))
+        return real(*a, **k)
+    monkeypatch.setattr(records, "update", other_first)
+    assert sync(web, [{"hosts": ["api.example.com"]}])[0]
+    assert [e["host"] for e in egress_rec(web)] == ["api.example.com", "up.example.com"]
+
+
 @pytest.mark.parametrize("rec", [False, {"sandbox": "box", "minimal": True, "token": {"owner": "personal", "item": "i"}}],
                          ids=["none", "minimal"])
 def test_a_sandbox_with_no_create_record_changes_nothing_and_says_so_with_an_og_fix(web, capfd, rec):

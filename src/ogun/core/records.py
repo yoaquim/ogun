@@ -12,7 +12,7 @@ import errno
 import fcntl
 import json
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from ogun.core import files, naming, paths
@@ -53,14 +53,17 @@ def unreadable(name: str) -> bool:
 
 
 @contextlib.contextmanager
-def _held() -> Iterator[None]:
-    """The records to this og alone, from the read to the save: another run on the same
-    sandbox would otherwise put back the token owner it read before this one's change."""
-    d = records_dir()
-    d.mkdir(0o700, parents=True, exist_ok=True)
-    with open(d.with_name("sandboxes.lock"), "a") as f:
+def _lock(name: str) -> Iterator[None]:
+    records_dir().mkdir(0o700, parents=True, exist_ok=True)
+    with open(paths.state_dir() / name, "a") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         yield
+
+
+def _held():
+    """The records to this og alone, from the read to the save: another run on the same
+    sandbox would otherwise put back the token owner it read before this one's change."""
+    return _lock("sandboxes.lock")
 
 
 def _save(name: str, rec: dict) -> None:
@@ -75,14 +78,15 @@ def create(name: str, rec: dict) -> None:
         _save(name, rec)
 
 
-def update(name: str, **fields) -> None:
-    """These fields of a create record set, the others as the file has them by now.
+def update(name: str, change: Callable[[dict], dict]) -> None:
+    """The fields change returns set in a create record, the others kept. It's handed the
+    record as the file has it by now, so a list it adds to keeps what another run added.
     Raises OSError, also when there's no create record to read."""
     with _held():
         r = read_record(name)
         if r is None:
             raise OSError(errno.ENOENT, "no readable create record", str(record_file(name)))
-        _save(name, {**r, **fields})
+        _save(name, {**r, **change(r)})
 
 
 # ── the GitHub token's owner and item ──
@@ -105,6 +109,24 @@ def record_token(name: str, owner: str, item: str) -> None:
     """Whose token a sandbox holds now, and the item that filled it. Raises OSError."""
     with _held():
         _with_token(name, {"owner": owner, "item": item})
+
+
+def setting_token():
+    """One og at a time hands sbx a token and records whose it is: two at once could leave
+    the record naming the other's. Its own lock, as sbx may take a while and every other
+    save would wait. Raises OSError."""
+    return _lock("token-set.lock")
+
+
+def forget_token(name: str) -> tuple[str, str]:
+    """The owner and item taken off the record while the token changes, so a change cut
+    off halfway leaves them unknown, which attach settles, never the old owner's, which it
+    would trust. What they were. Raises OSError."""
+    with _held():
+        was, r = token(name), _load(name) or {}
+        if r.pop("token", None) is not None:
+            _save(name, r)
+    return was
 
 
 _NOTES = ("owner", "item")
