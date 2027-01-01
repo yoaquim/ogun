@@ -137,7 +137,7 @@ entry in og's registry (`registry.json` in its [config folder](config.md)), as `
 5. **The status line** `clappa` uses: the provision command's own, when it leaves an executable at og's hook, `~/.config/ogun/appa-statusline`; else OpenAPPA's. A line whose script has since gone is pointed at the hook on the next attach.
 6. **The runtime,** OpenAPPA's local service on `127.0.0.1:8787`, restarted on that policy.
 
-- **Fails closed.** A create that asked for OpenAPPA and couldn't install or activate it removes
+- **Fails closed.** A create that asked for OpenAPPA and couldn't set up, install or activate it removes
   the new sandbox and stops, so a sandbox never looks as if it had OpenAPPA when it doesn't.
 - **Template builds** with `# appa: on` install the binary after the recipe runs, before the
   scrub. Activation is per sandbox, at create, because the policy names its workspace.

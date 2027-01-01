@@ -812,6 +812,16 @@ def test_a_setup_openappa_or_token_that_fails_fails_the_create(after, step):
     assert not create.finish("fin", "personal", "", "/w", [], [], step == "appa")
 
 
+@pytest.mark.parametrize("appa_on", [True, False])
+def test_a_setup_that_fails_removes_the_sandbox_only_when_openappa_was_asked_for(after, capfd, appa_on):
+    # its record doesn't name OpenAPPA yet, so the next attach would start claude unprotected
+    said, ran = after
+    said["setup"] = False
+    assert not create.finish("fin", "personal", "", "/w", [], [], appa_on)
+    assert ran[-1] == ("removed" if appa_on else "setup") and "appa" not in ran
+    assert ("removing it" in capfd.readouterr().err) is appa_on
+
+
 def test_no_github_remote_no_push_rules_said_once(after, capfd):
     said, ran = after
     said["push_repos"] = False

@@ -273,8 +273,8 @@ def barred(f: str, kept: dict[str, str]) -> str:
         if fp in kept:
             return f"{kept[fp]}, which protected_keys keeps out of sandboxes ({fp})"
     if not known:
-        return ("is a locked private key og can't identify, or holds one, so it may be one protected_keys keeps out of sandboxes "
-                "(in a file of its own, its .pub beside it would tell)")
+        return ("is a private key og can't identify, or holds one, so it may be one protected_keys keeps out of sandboxes "
+                "(a locked one: put it in a file of its own, its .pub beside it; one of a kind ssh can't read: take it out)")
     return ""
 
 

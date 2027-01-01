@@ -314,7 +314,12 @@ def finish(name: str, org: str, item: str, d: str, rel: list[str], given: list, 
     log.step("network baseline")
     if not baseline.baseline():
         log.warn(f"  {log.WARNING} could not apply baseline policy")
-    if not base.setup(name, d) or (appa_on and not turn_on_appa(name, org, item, d, rel)):
+    if not base.setup(name, d):
+        if appa_on:   # its record doesn't name OpenAPPA yet: kept, its next attach would start plain claude
+            log.err(f"og: '{name}' was to have OpenAPPA, and its setup failed before that (above) — removing it")
+            fail_removed(name)
+        return False
+    if appa_on and not turn_on_appa(name, org, item, d, rel):
         return False
     log.step("remotes")
     session.https_remotes(name, d)

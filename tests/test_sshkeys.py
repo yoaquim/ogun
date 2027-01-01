@@ -246,7 +246,10 @@ def pem(tmp_path_factory):
 
 def test_a_locked_key_og_cant_tell_from_a_protected_one_is_refused_until_its_pub_is_there(ssh, pem, capfd):
     shutil.copy(pem, ssh / "sandbox/id")
-    assert refused(capfd, f"{ssh}/sandbox/id is a locked private key og can't identify")
+    assert not sshkeys.keys_check()
+    err = capfd.readouterr().err
+    # locked, or of a kind no .pub can be made for: it says what to do about each
+    assert f"{ssh}/sandbox/id is a private key og can't identify" in err and ".pub beside it" in err and "take it out" in err
     shutil.copy(f"{pem}.pub", ssh / "sandbox/id.pub")
     assert sshkeys.keys_check()
 

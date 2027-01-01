@@ -110,7 +110,10 @@ what's there into the sandbox's home and never mounts it. Where a file sits says
 - **Links.** A link to something else in `files/` is copied as what it points to, and `files`
   may itself be a link. A link that leads out of the folder, or to nothing, stops the copy.
 - **Keys.** So does a key [`protected_keys`](appendix/flags-and-env.md#settings) keeps out, and a locked private
-  key og can't tell from one: put it in a file of its own, with its `.pub` beside it.
+  key og can't tell from one: put it in a file of its own, with its `.pub` beside it. So does a
+  private key of a kind ssh can't read. This guards against mistakes and isn't a guarantee: og
+  doesn't recognise a key that's encoded again (in base64, say), or a locked one beside another
+  key's `.pub`.
 - **A stopped copy copies nothing**, and names the file. It stops a create before anything is
   made, and a `--sync`; on a plain attach it warns and the session still starts.
   But a file `protected_keys` names that og can't read or identify stops an attach too.
