@@ -44,11 +44,26 @@ def _unread(f: str | Path, e: OSError) -> Refused:
     return Refused(f"{_name(f)} can't be read ({e.strerror or e})")
 
 
-def _read(real: str, named: str) -> File:
-    """A regular file's bytes and mode, from its real path: a link put there since is
-    refused, and a pipe never waited on."""
+def _open(real: str, root: str) -> int:
+    """A file under root opened a folder at a time, each from the one before and none through
+    a link: a folder swapped for a link since its check is refused, not followed."""
+    *folders, last = os.path.relpath(real, root).split(os.sep)
+    at = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        with open(os.open(real, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as src:
+        for name in folders:
+            below = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=at)
+            os.close(at)
+            at = below
+        return os.open(last, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=at)
+    finally:
+        os.close(at)
+
+
+def _read(real: str, root: str, named: str) -> File:
+    """A regular file's bytes and mode, from its real path under root; a pipe is never
+    waited on."""
+    try:
+        with open(_open(real, root), "rb") as src:
             mode = os.fstat(src.fileno()).st_mode
             if not stat.S_ISREG(mode):
                 raise Refused(f"{_name(named)} isn't a file or a folder")
@@ -66,7 +81,7 @@ def _tree(top: str, root: str, above: tuple[str, ...] = ()) -> Found:
     if not os.path.exists(real):
         raise Refused(f"{_name(top)} is a link to nothing")
     if not os.path.isdir(real):
-        return {"": (top, _read(real, top))}
+        return {"": (top, _read(real, root, top))}
     if real in above:
         raise Refused(f"{_name(top)} is a link to a folder that holds it")
     try:

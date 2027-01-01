@@ -166,6 +166,24 @@ def test_a_link_to_a_folder_beside_it_whose_name_starts_the_same_is_outside(box,
     refused(box, cub, capfd, "files/all/.leak")
 
 
+@pytest.mark.parametrize("swapped", ["all/nested", "all"])
+def test_a_folder_swapped_for_a_link_after_its_check_is_never_read_through(box, cub, home, put, capfd, monkeypatch, swapped):
+    put("all/nested/config", "mine\n")
+    outside = home / "outside"
+    (outside / "nested").mkdir(parents=True)
+    for f in (outside / "config", outside / "nested/config"):
+        f.write_text("the Mac's\n")
+    folder, read = home / ".config/ogun/files" / swapped, homefiles._read
+
+    def swap_then_read(*args):
+        folder.rename(home / "moved")
+        folder.symlink_to(outside)
+        return read(*args)
+
+    monkeypatch.setattr(homefiles, "_read", swap_then_read)
+    refused(box, cub, capfd, "files/all/nested/config")
+
+
 def test_a_link_inside_the_folder_is_copied_as_what_it_points_to(box, cub, home, put):
     put("all/.real", "text\n")
     (home / ".config/ogun/files/all/.link").symlink_to(".real")
