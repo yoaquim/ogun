@@ -350,7 +350,7 @@ def probe(tmp_path, stand_in, real_git, monkeypatch):
     git("add", "a")
     git("commit", "-qm", "a")
     subprocess.run(["git", "clone", "-q", "--bare", str(r), str(origin)], check=True)
-    git("remote", "add", "origin", f"git.example:{origin}")
+    git("remote", "add", "origin", f"github.com:{origin}")
     git("fetch", "-q", "origin")
     wt = r / ".claude/worktrees/r1"
     git("worktree", "add", "-q", "-b", "r1", str(wt))
@@ -527,6 +527,15 @@ def test_a_job_whose_state_cant_be_read_counts(probe, tmp_path, monkeypatch, mod
     assert run(*mode, jobs=("working",), alive=True).startswith("1 background")
 
 
+@pytest.mark.parametrize("empty", ["sessions/1.json", "daemon/roster.json"])
+def test_an_empty_process_record_counts_as_running(probe, tmp_path, empty):
+    run, *_ = probe
+    for d, f in (("sessions", "1.json"), ("daemon", "roster.json")):
+        (tmp_path / d).mkdir()
+        (tmp_path / d / f).write_text("" if f"{d}/{f}" == empty else '{"pid": 1073741824, "jobId": "other"}')
+    assert run(jobs=("working",), sessions=tmp_path / "sessions", daemon=tmp_path / "daemon").startswith("1 background")
+
+
 def test_if_clean_counts_a_session_waiting_on_a_person_even_with_its_process_gone(probe):
     run, *_ = probe
     assert run("--idle-ok", jobs=("blocked",), alive=False).startswith("1 background")
@@ -615,6 +624,37 @@ def test_a_remote_in_the_sandbox_itself_saves_nothing(merged, tmp_path, url, fet
     assert "/roots/repo: 1 unpushed commit(s) on main, newest " in run("--stopped")
 
 
+@pytest.mark.parametrize("url", ["172.17.0.17:{}", "ssh://git@git.example{}", "github.com.example:{}", "ssh://github.com@git.example{}"])
+def test_only_github_is_asked_for_more_than_was_fetched(merged, tmp_path, url):
+    """Any other server may be in the sandbox too, under an address that doesn't say so."""
+    run, r, _, git = merged
+    commit(git, r, "x")
+    second = tmp_path / "second"
+    subprocess.run(["git", "clone", "-q", str(r), str(second)], check=True)
+    git("remote", "add", "second", url.format(second))
+    git("ls-remote", "-q", "second")   # it does answer
+    assert "/roots/repo: 1 unpushed commit(s) on main, newest " in run("--stopped")
+    git("fetch", "-q", "second")
+    assert run("--stopped") == ""
+
+
+@pytest.mark.parametrize("url", ["ssh://git@GitHub.com{}", "ssh://git@github.com:22{}", "git@github.com:{}"])
+def test_github_is_asked_however_its_url_is_written(merged, tmp_path, url):
+    run, _, _, git = merged
+    git("remote", "set-url", "origin", url.format(tmp_path / "origin.git"))
+    assert run("--stopped") == ""
+
+
+def test_a_push_that_went_to_a_folder_in_the_sandbox_saves_nothing(merged, tmp_path):
+    run, r, _, git = merged
+    second = tmp_path / "second.git"
+    subprocess.run(["git", "clone", "-q", "--bare", str(r), str(second)], check=True)
+    git("remote", "set-url", "--push", "origin", str(second))
+    commit(git, r, "x")
+    git("push", "-q", "origin", "main")   # moves origin/main, though GitHub never got it
+    assert "/roots/repo: 1 unpushed commit(s) on main, newest " in run("--stopped")
+
+
 def test_a_copy_made_in_the_sandbox_is_judged_by_what_its_original_has_saved(merged):
     run, r, wt, git = merged
     copy = r.parent / "copy"
@@ -673,7 +713,7 @@ def test_and_for_a_shallow_one(probe, updated, tmp_path):
     git("push", "-q", "origin", "main", "r1")
     for c in (wt, r):   # a shallow clone in their place
         shutil.rmtree(c)
-    subprocess.run(["git", "clone", "-q", "--depth", "1", "--no-single-branch", f"git.example:{tmp_path / 'origin.git'}", str(r)], check=True)
+    subprocess.run(["git", "clone", "-q", "--depth", "1", "--no-single-branch", f"github.com:{tmp_path / 'origin.git'}", str(r)], check=True)
     git("worktree", "add", "-q", str(wt), "r1")
     updated()
     assert run("--stopped") == ""

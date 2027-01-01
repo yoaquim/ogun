@@ -37,11 +37,10 @@ within() { if command -v timeout >/dev/null; then timeout "$@"; else shift; "$@"
 export GIT_TERMINAL_PROMPT=0 GIT_NO_LAZY_FETCH=1
 # A remote inside this sandbox, a folder or a server, goes away with it, so it saves nothing.
 self=$(hostname 2>/dev/null | tr "[:upper:]" "[:lower:]")
-# at <checkout> <remote>: where it is, after any rewrite: a folder's path, "here" for a
-# server in this sandbox, else "away". A path is told from a host as git tells them
+# at <checkout> <url>: where it is: a folder's path, "here" for a server known to be in this
+# sandbox, "github", else "away". A path is told from a host as git tells them
 at() {
-  local u h
-  u=$(git -C "$1" ls-remote --get-url "$2" 2>/dev/null) || { echo here; return; }
+  local u=$2 h
   case "$u" in
     file://*) u=${u#file://}; h="" ;;
     [a-z]*::*) echo here; return ;;   # a helper's: no telling where it goes
@@ -51,31 +50,38 @@ at() {
   if [ -z "$h" ]; then (cd "$1" && cd -- "$u" 2>/dev/null && pwd -P) || echo here; return; fi
   h=$(tr "[:upper:]" "[:lower:]" <<< "${h##*@}")
   case "$h" in
+    github.com|github.com:*) echo github ;;
     localhost|localhost:*|127.*|0.0.0.0*|"[::1]"*|"${self:-localhost}"|"${self:-localhost}":*) echo here ;;
     *) echo away ;;
   esac
 }
-# outside <where>: not in this sandbox. A read-only mount is the host's
-outside() { [ "$1" = away ] || { [ "$1" != here ] && is_ro "$1"; }; }
-# tracked <checkout>: sets tracking to git's arguments for what it last saw on the remotes outside
+# a read-only mount is the host's, so it stays
+hosts() { case "$1" in /*) is_ro "$1" ;; *) return 1 ;; esac; }
+# tracked <checkout>: sets tracking to git's arguments for what it last saw on its remotes,
+# but for those it fetches from, or pushes to, inside this sandbox
 tracked() {
-  local m
+  local m u w
   tracking=()
   while IFS= read -r m; do
-    outside "$(at "$1" "$m")" || tracking+=("--exclude=$m/*")
+    while IFS= read -r u; do
+      w=$(at "$1" "$u")
+      [ "$w" = github ] || [ "$w" = away ] || hosts "$w" || { tracking+=("--exclude=$m/*"); break; }
+    done < <(git -C "$1" ls-remote --get-url "$m" 2>/dev/null; git -C "$1" remote get-url --push --all "$m" 2>/dev/null)
   done < <(git -C "$1" remote 2>/dev/null)
   tracking+=(--remotes)
 }
 # ask <checkout>: what its remotes' branches and pull requests end at: <commit> <remote>
-# <ref>. For a folder in this sandbox, what that one's own remotes outside have: <commit> .
+# <ref>. Only GitHub is asked, and the host's folders: a server anywhere else may be in this
+# sandbox too, under an address that doesn't say so. For a folder in this sandbox, what
+# that one's own remotes have: <commit> .
 ask() {
   git -C "$1" remote | while IFS= read -r m; do
     [ "$SECONDS" -lt 40 ] || break
-    w=$(at "$1" "$m")
-    if outside "$w"; then
+    w=$(at "$1" "$(git -C "$1" ls-remote --get-url "$m" 2>/dev/null)")
+    if [ "$w" = github ] || hosts "$w"; then
       within 10 git -C "$1" ls-remote "$m" "refs/heads/*" "refs/pull/*/head" </dev/null 2>/dev/null |
         awk -v m="$m" '{ print $1, m, $2 }'
-    elif [ "$w" != here ] && [ -z "${2:-}" ]; then
+    elif [ "${w#/}" != "$w" ] && [ -z "${2:-}" ]; then
       tracked "$w"
       { git -C "$w" rev-parse "${tracking[@]}" 2>/dev/null; ask "$w" once; } | awk 'NF { print $1, "." }'
     fi
@@ -171,12 +177,14 @@ runs() {
   [ -d "$HOME/.claude/sessions" ] || return 0
   local s p seen=""
   if [ -f "$HOME/.claude/daemon/roster.json" ]; then
+    [ -s "$HOME/.claude/daemon/roster.json" ] || return 0
     seen=1
     p=$(jq -r --arg j "$1" '.workers[$j].pid // empty' "$HOME/.claude/daemon/roster.json" 2>/dev/null) || return 0
     [ -n "$p" ] && kill -0 "$p" 2>/dev/null && return 0
   fi
   for s in "$HOME"/.claude/sessions/*.json; do
     [ -f "$s" ] || continue
+    [ -s "$s" ] || return 0
     seen=1
     p=$(jq -r --arg j "$1" 'select(.jobId == $j or (.kind == "bg" and .jobId == null)) | .pid' "$s" 2>/dev/null) || return 0
     [ -n "$p" ] && kill -0 "$p" 2>/dev/null && return 0
