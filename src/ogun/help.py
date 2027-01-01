@@ -1,8 +1,10 @@
 """og's command table, and the two commands it serves directly: `og help` (the
 list, or one command's usage) and `og ssh <name>`. One entry per command:
-(arguments, what it does). The help page and `og help <cmd>` both read it here,
-and the shell completion's copy is kept in
-step with it (shared-values.test.sh), so a command's arguments are described once."""
+(arguments, what it does), and where a sandbox's agent may ask the person on the Mac to
+run it, the lines it may ask for, each (arguments, when): its guide (sandbox/guide.py)
+is made of them. No arguments: a line the agent can't write itself, and what to do instead. The help page and `og help <cmd>` both read it here, and the shell
+completion's copy is kept in step with it (shared-values.test.sh), so a command's
+arguments are described once."""
 
 import os
 import sys
@@ -17,7 +19,8 @@ COMMANDS = {
     'sh': ('<name> [<command> [<arg>...]]',
              'a login shell inside the sandbox, or one command run there'),
     'ports': ('<name> [[<mac port>:]<port>... | --rm <port>...]',
-                "publish a sandbox's ports on this Mac's loopback, list them, or unpublish one"),
+                "publish a sandbox's ports on this Mac's loopback, list them, or unpublish one",
+                [('<name> <port>', 'open your server on their Mac; listen on 0.0.0.0')]),
     'doctor': ('',
                  "how this Mac's sbx and og stand: sbx's own checks, then og's; only reads"),
     'login': ('',
@@ -32,7 +35,9 @@ COMMANDS = {
              'remove a sandbox and its folder in the exchange (--if-clean: only when no work or live session would be lost)'),
     'net': ('<name>|--all [--sbx | <domain>|github.com/<owner>/<repo>... [--read-only | --deny | --rm | --check]] | <name>|--all --log [-n <count>]',
               "a sandbox's network rules: list them (--sbx: with sbx's own), allow (the default), block (--deny), remove one (--rm), "
-              "ask whether one is allowed (--check), or what it tried to reach (--log)"),
+              "ask whether one is allowed (--check), or what it tried to reach (--log)",
+                [('<name> <domain>... --read-only', 'unblock downloads'),
+                ('<name> <domain>...', 'uploads too')]),
     'allow': ('<name> <domain>|github.com/<owner>/<repo>... [--read-only]  |  --all <domain>... [--read-only]',
                 'allow egress to these domains for one sandbox (--all: every sandbox), or a push to that GitHub repo; --read-only: reading only'),
     'style': ('',
@@ -45,15 +50,20 @@ COMMANDS = {
     'log': ('[-n <count>] [--json]',
               'what og changed on this Mac, newest last: removals, allows, policy, the registry'),
     'pass': ('<name> <ENV_VAR> <host>...|--expose [--item <name>|--paste] [--vault <v>] [--field <f>]  |  <name> <ENV_VAR> --rm  |  <name>',
-               'hand one secret to one sandbox: 1Password or pasted, proxy-swapped on <host> or exposed'),
+               'hand one secret to one sandbox: 1Password or pasted, proxy-swapped on <host> or exposed',
+               [('<name> <ENV_VAR> <host>', 'their secret, for that host only')]),
     'token': ('[<owner>] [<days>]',
                 "mint or rotate an owner's GitHub token for its sandboxes: GitHub's form pre-filled, 1Password, its expiry recorded"),
     'give': ('[<name>] <file>...  |  [<name>] --clip',
-               'copy files into the exchange (a name targets that sandbox alone)'),
+               'copy files into the exchange (a name targets that sandbox alone)',
+               [('<name> <file>', 'a file into your `in/`')]),
     'ship': ('<name> <patch> --remote <r> --branch <b> --base <sha> --commits <n> --tree <sha>',
-               "from your clone: apply a sandbox's refused branch (a workflow change) in a throwaway worktree, page every commit, push on your y"),
+               "from your clone: apply a sandbox's refused branch (a workflow change) in a throwaway worktree, page every commit, push on your y",
+               [('', '`.github/workflows/` push refused: run `workflow-push-request.sh --why "<reason>"`, relay its output')]),
     'take': ('<name> [<file>... | --all]',
-               "list a sandbox's out/, or check and move files to ~/Downloads"),
+               "list a sandbox's out/, or check and move files to ~/Downloads",
+               [('<name> <file>', 'collect a file from your `out/`'),
+                ('<name> --all', 'all of it')]),
     'scan': ('',
                'sweep shared/ — text only, quarantine violators, commit the history'),
     'tidy': ('[--rm]',

@@ -56,8 +56,9 @@ cp "$here/settings.json" ~/.claude/settings.json
 - **A failure stops a create.** A provision command that exits non-zero stops the create
   (or `--sync`), saying so. On a plain attach it warns and the session still starts, maybe
   without what it sets up; run `og <name> --sync` to set it up again.
-- **Tell the agent og's rules.** og says nothing to the agent itself; your `CLAUDE.md` is
-  where it learns what to do when a request is blocked or a workflow push refused
+- **Tell the agent how to work.** og's own guide gives the agent its sandbox's name and the
+  og lines to ask you for ([What agents are told](exchange.md#what-agents-are-told)); your
+  `CLAUDE.md` is where it learns what to do when a request is blocked or a workflow push refused
   ([What a provision command should tell the agent](setup.md#what-a-provision-command-should-tell-the-agent)).
 
 Keep secrets out of this folder: every sandbox can read it. A secret goes to one sandbox with

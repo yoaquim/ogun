@@ -60,6 +60,7 @@ The settings (each also an environment variable; defaults and details in
 | `github_owners` | the GitHub account behind a project folder whose name differs, for `og token`'s form |
 | `protected_keys` | the keys that must never go into a sandbox: a commit-signing key, git's `allowed_signers`, say |
 | `provision` | the command that sets up each sandbox (their own setup script) |
+| `agent_guide` | `off` to go without [og's guide for the agent](exchange.md#what-agents-are-told) |
 | `skills_dir` | the skills folder mirrored into sbx's skills store |
 | `host_ro_mounts` | host folders every sandbox reads (none by default; a folder of shared settings, say) |
 | `apt_tools` | apt tools beyond og's own, in every sandbox and template |

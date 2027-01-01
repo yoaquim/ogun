@@ -17,6 +17,7 @@ from pathlib import Path
 NAMES = (
     "vault", "projects", "exchange", "take_dest", "token_name", "token_suffix", "github_owners",
     "protected_keys", "provision", "skills_dir", "host_ro_mounts", "apt_tools",
+    "agent_guide",
 )
 BASELINE_KEYS = ("domains", "http", "default_rules_off")
 
