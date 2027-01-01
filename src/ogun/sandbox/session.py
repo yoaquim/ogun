@@ -9,7 +9,7 @@ from ogun import mcp
 from ogun.core import boxes, config, log, paths, sbx, settings
 from ogun.exchange import folders, journals, scan
 from ogun.net import baseline, egress, pushrules
-from ogun.sandbox import appa, guide, homefiles, remove, sandboxes
+from ogun.sandbox import appa, base, guide, homefiles, remove, sandboxes
 
 ATTACH_USAGE = "<name>"
 ATTACH_HELP = dict(
@@ -123,7 +123,7 @@ def journal(sb: str) -> bool:
 def upkeep(sb: str, ws: str, existed: bool) -> None:
     """What every attach refreshes before the session: the exchange folders, og's
     guide for the agent, your files (homefiles), the provision command (what it sets up may
-    have changed since its create), the remotes a restart put back, its push rules and egress as the registry says now, the
+    have changed since its create), ssh after copied files, the remotes a restart put back, its push rules and egress as the registry says now, the
     docker relay, og ship's script, the journal command, and, on a sandbox that was already there, its MCP logins. Each
     is best effort: a failure warns, and the session still starts."""
     why = folders.dirs(sb)
@@ -136,6 +136,8 @@ def upkeep(sb: str, ws: str, existed: bool) -> None:
     if p is not None and p.returncode:
         log.warn(f"  {log.WARNING} the provision command failed (provision), so the sandbox may be missing what it sets up; "
                  "to set it up again, run:", fix=log.cmd(f"og {sb} --sync"))
+    if config.file("files").exists():
+        base.ssh_keys(sb)   # a copied file may have replaced one it adds to (git's signing settings, known_hosts)
     if ws:
         https_remotes(sb, ws, say=False)
         pushrules.push_rules(sb, ws, say=False, quiet=True)   # again: a remote added since gets its rule

@@ -10,5 +10,6 @@ else
   rm -f "$name" || exit 1
 fi
 # tar replaces a file or a link at a path rather than writing through it: what a link there
-# points at (a mounted file, one in a repo) isn't og's to change
-exec tar -xf - -C "$HOME"
+# points at (a mounted file, one in a repo) isn't og's to change. -P: a folder reached through
+# a link is one, wherever it leads; og made every path here, and none starts with / or has ..
+exec tar -P -xf - -C "$HOME"

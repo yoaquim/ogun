@@ -20,6 +20,7 @@ from ogun.secrets import sshkeys
 
 SCRIPT = "copy-files.sh"
 ALL, REPOS = "all", "repos"
+SSH_CONFIG = ".ssh/config"
 JUNK = ".DS_Store"   # Finder leaves one in any folder it opens
 BESIDE = (ALL, REPOS, JUNK, ".git", ".gitignore", "README.md")   # what the folder's top may hold
 
@@ -120,17 +121,22 @@ def _unprotected(files: Found) -> None:
     if shutil.which("ssh-keygen") is None:
         raise Refused("ssh-keygen isn't installed, so your files can't be checked for protected keys")
     kept = sshkeys.protected_fps()
-    with tempfile.TemporaryDirectory() as t:
-        # laid out as they'll land: a locked private key is known by the .pub beside it
-        for rel, (_, file) in files.items():
-            f = Path(t, rel)
-            f.parent.mkdir(parents=True, exist_ok=True)
-            f.touch(mode=0o600)
-            f.write_bytes(file.data)
-        for rel, (named, _) in files.items():
-            why = sshkeys.barred(str(Path(t, rel)), kept)
-            if why:
-                raise Refused(f"{_name(named)} {why}")
+    try:
+        with tempfile.TemporaryDirectory() as t:
+            for n, (rel, (named, file)) in enumerate(files.items()):
+                # each in a folder of its own, as `key`: a Mac's disk takes .Key and .key for one
+                # file, and one would be checked in the other's place. Its .pub goes beside it,
+                # which is how ssh-keygen knows a locked key
+                f = Path(t, str(n), "key")
+                f.parent.mkdir(mode=0o700)
+                f.write_bytes(file.data)
+                if f"{rel}.pub" in files:
+                    f.with_name("key.pub").write_bytes(files[f"{rel}.pub"][1].data)
+                why = sshkeys.barred(str(f), kept)
+                if why:
+                    raise Refused(f"{_name(named)} {why}")
+    except OSError as e:
+        raise Refused(f"your files can't be checked for protected keys ({e.strerror or e})") from None
 
 
 def plan(ws: str) -> dict[str, File]:
@@ -141,8 +147,10 @@ def plan(ws: str) -> dict[str, File]:
         return {}
     if not f.is_dir():
         raise Refused(f"{_name(f)} isn't a folder")
+    if not ws:   # all/ alone would put everyone's file over the repo's own
+        raise Refused("og can't tell which repo this sandbox is for, so not which files it gets")
     root = os.path.realpath(f)
-    own = f / REPOS / paths.org_from_path(ws) / os.path.basename(paths.real(ws)) if ws and paths.placed(ws) else None
+    own = f / REPOS / paths.org_from_path(ws) / os.path.basename(paths.real(ws)) if paths.placed(ws) else None
     try:
         _misplaced(f, own)
     except OSError as e:
@@ -152,6 +160,10 @@ def plan(ws: str) -> dict[str, File]:
         # the repo's own wins outright: where one has a file and the other a folder, both can't land
         files = {r: x for r, x in files.items() if not (r == rel or r.startswith(rel + "/") or rel.startswith(r + "/"))}
         files[rel] = got
+    if SSH_CONFIG in files and sshkeys.keys_dir(quiet=True):
+        # og's ssh setup would set it aside and write its own, one more copy at every attach
+        named, _ = files.pop(SSH_CONFIG)
+        config.once(f"files {SSH_CONFIG}", f"{_name(named)} isn't copied: og writes that file itself, for the keys in {_name(sshkeys.keys_dir())}")
     _unprotected(files)
     return {rel: file for rel, (_, file) in files.items()}
 

@@ -108,12 +108,15 @@ what's there into the sandbox's home and never mounts it. Where a file sits says
   out of the folder stays in the sandboxes that have it.
 - **Links.** A link to something else in `files/` is copied as what it points to, and `files`
   may itself be a link. A link that leads out of the folder stops the copy.
-- **Keys.** So does a key [`protected_keys`](appendix/flags-and-env.md#settings) keeps out.
+- **Keys.** So does a key [`protected_keys`](appendix/flags-and-env.md#settings) keeps out, and a locked private
+  key og can't tell from one: put its `.pub` beside it.
 - **A stopped copy copies nothing**, and names the file. It stops a create before anything is
   made, and a `--sync`; on a plain attach it warns and the session still starts.
 
-Files keep their permissions; an empty folder isn't copied. Leave `.ssh/config` out if you use
-the [ssh keys folder](sandboxes.md#ssh-no-agent-keys-on-purpose): og writes that file itself.
+Files keep their permissions; an empty folder isn't copied. With the
+[ssh keys folder](sandboxes.md#ssh-no-agent-keys-on-purpose) in use, a `.ssh/config` is left out,
+since og writes that file itself, and ssh is set up again after each copy, so a git config
+copied in keeps commit signing.
 
 Keep secrets out of here too: a sandbox's agent can read whatever is copied in. They go through
 `og pass` ([Secrets](secrets.md)).

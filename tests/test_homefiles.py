@@ -107,9 +107,14 @@ def test_a_folder_that_isnt_a_placed_repo_gets_only_everyones(box, home, put):
     put("all/.a")
     put("repos/personal/cub/.b")
     (home / "elsewhere/cub").mkdir(parents=True)
-    for ws in (str(home / "elsewhere/cub"), ""):
-        assert homefiles.copy("box", ws)
-        assert set(sent(box)) == {".a"}
+    assert homefiles.copy("box", str(home / "elsewhere/cub"))
+    assert set(sent(box)) == {".a"}
+
+
+def test_with_no_known_workspace_nothing_is_copied_lest_everyones_file_replace_the_repos(box, put, capfd):
+    assert homefiles.copy("box", "") and said(capfd) == ""   # no files folder: nothing to say
+    put("all/.npmrc", "everyone\n")
+    refused(box, "", capfd, "which repo")
 
 
 def test_a_repo_the_registry_places_by_path_gets_its_owners_folder(box, home, registry, put):
@@ -245,6 +250,44 @@ def test_a_key_git_trusts_is_protected_with_nothing_set_another_key_goes(box, cu
     refused(box, cub, capfd, "files/all/.key")
 
 
+def test_each_file_is_checked_apart_from_one_whose_path_differs_only_in_case(box, cub, home, put, capfd, monkeypatch):
+    # a Mac's disk takes .Notes and .notes for one file; a check that laid them out together
+    # would read one in the other's place
+    keygen(home / "ssh/signer")
+    monkeypatch.setenv("OG_PROTECTED_KEYS", str(home / "ssh/signer"))
+    shutil.copy(home / "ssh/signer", put("all/.Notes"))
+    put("repos/acme/cub/.notes", "harmless\n")
+    put("repos/acme/cub/.Tool")
+    put("all/.tool/config")
+    seen, barred = [], sshkeys.barred
+
+    def look(f, kept):
+        seen.append(os.path.dirname(f))
+        return barred(f, kept)
+
+    monkeypatch.setattr(sshkeys, "barred", look)
+    refused(box, cub, capfd, "files/all/.Notes")
+    (home / ".config/ogun/files/all/.Notes").unlink()
+    seen.clear()
+    assert homefiles.copy("box", cub)
+    assert len(seen) == 3 and len(set(seen)) == 3
+
+
+def locked_pem(f: Path) -> None:
+    f.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["ssh-keygen", "-q", "-t", "rsa", "-b", "2048", "-m", "PEM", "-N", "a passphrase", "-f", str(f)], check=True)
+
+
+def test_a_locked_key_ssh_keygen_cant_name_stops_it_until_its_pub_is_beside_it(box, cub, home, put, capfd):
+    keygen(home / "ssh/signer")
+    (home / "ssh/allowed_signers").write_text(f"me@example.com {(home / 'ssh/signer.pub').read_text()}")
+    locked_pem(home / "ssh/locked")
+    shutil.copy(home / "ssh/locked", put("all/.key"))
+    assert ".pub" in refused(box, cub, capfd, "files/all/.key")
+    shutil.copy(home / "ssh/locked.pub", put("all/.key.pub"))
+    assert homefiles.copy("box", cub) and set(sent(box)) == {".key", ".key.pub"}
+
+
 def test_without_ssh_keygen_nothing_is_copied_past_a_protected_key(box, cub, home, put, capfd, monkeypatch):
     keygen(home / "ssh/signer")
     monkeypatch.setenv("OG_PROTECTED_KEYS", str(home / "ssh/signer"))
@@ -293,6 +336,25 @@ def test_every_attach_copies_before_the_provision_command_runs(box, cub, put):
     put("repos/acme/cub/.npmrc", "cub\n")
     session.upkeep("box", cub, existed=True)
     assert order(box) == ["copy", "provision"] and texts(box) == {".npmrc": "cub\n"}
+
+
+def test_an_attach_that_copies_files_sets_ssh_up_again_after_them(box, cub, home, put):
+    # the ssh setup adds signing to ~/.config/git/config, which a copied one replaces
+    keygen(home / "ssh/sandbox/deploy")
+    session.upkeep("box", cub, existed=True)
+    assert not any("sandbox-ssh.sh" in c for c in box.calls)   # no files folder: as it was
+    put("all/.config/git/config", "[user]\n")
+    session.upkeep("box", cub, existed=True)
+    ssh = [i for i, c in enumerate(box.calls) if "sandbox-ssh.sh" in c]
+    assert len(ssh) == 1 and ssh[0] > max(i for i, c in enumerate(box.calls) if c[-1] == "run-me") > copies(box)[-1]
+
+
+def test_an_ssh_config_stays_out_when_og_writes_its_own_said_once(box, cub, home, put, capfd):
+    put("all/.ssh/config", "Host x\n")
+    assert homefiles.copy("box", cub) and set(sent(box)) == {".ssh/config"}
+    keygen(home / "ssh/sandbox/deploy")
+    assert homefiles.copy("box", cub) and homefiles.copy("box", cub)
+    assert sent(box) == {} and said(capfd).count("files/all/.ssh/config isn't copied") == 1
 
 
 def test_a_refused_copy_stops_setup_and_only_warns_on_an_attach(box, cub, home, put, capfd):
@@ -380,11 +442,14 @@ def test_inside_a_link_at_the_path_is_replaced_never_written_through(inside, tmp
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="a sandbox has GNU tar; the Mac's replaces a linked folder")
-def test_inside_a_folder_reached_through_a_link_stays_one(inside):
-    (inside.home / "real").mkdir()
-    (inside.home / ".tool").symlink_to("real")
-    assert inside.run({".tool/c": ("c\n", 0o644)}).returncode == 0
-    assert (inside.home / ".tool").is_symlink() and (inside.home / "real/c").read_text() == "c\n"
+@pytest.mark.parametrize("to", ["relative", "a full path", "out of the home"])
+def test_inside_a_folder_reached_through_a_link_stays_one(inside, tmp_path, to):
+    real = (tmp_path if to == "out of the home" else inside.home) / "real"
+    real.mkdir()
+    (inside.home / ".tool").symlink_to("real" if to == "relative" else real)
+    p = inside.run({".tool/c": ("c\n", 0o644)})
+    assert p.returncode == 0, p.stderr
+    assert (inside.home / ".tool").is_symlink() and (real / "c").read_text() == "c\n"
 
 
 def test_inside_a_file_that_cant_land_fails(inside):
