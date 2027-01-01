@@ -602,23 +602,54 @@ def test_a_remote_in_the_sandbox_itself_saves_nothing(merged, tmp_path, url):
     assert "1 unpushed commit(s) on main, newest " in run("--stopped")
 
 
-def test_a_pull_request_updated_elsewhere_still_holds_this_checkouts_commits(probe, tmp_path):
-    """GitHub's Update branch, say: its newest commit was never fetched here."""
+@pytest.fixture
+def updated(probe, tmp_path):
+    """updated(): r1's commit is in a pull request whose newest commit, from GitHub's Update
+    branch say, was never fetched here, and r1 is gone there."""
+    _, _, wt, git = probe
+
+    def put():
+        commit(git, wt, "c")
+        git("push", "-q", "origin", "r1")
+        other = tmp_path / "other"
+        subprocess.run(["git", "clone", "-q", "-b", "r1", str(tmp_path / "origin.git"), str(other)], check=True)
+        commit(git, other, "theirs")
+        git("push", "-q", "origin", "HEAD:refs/pull/7/head", at=other)
+        git("push", "-q", "origin", "--delete", "r1")
+        git("fetch", "-q", "--prune", "origin")
+    return put
+
+
+def test_a_pull_request_updated_elsewhere_still_holds_this_checkouts_commits(probe, updated):
     run, r, wt, git = probe
-    commit(git, wt, "c")
-    git("push", "-q", "origin", "r1")
-    other = tmp_path / "other"
-    subprocess.run(["git", "clone", "-q", "-b", "r1", str(tmp_path / "origin.git"), str(other)], check=True)
-    commit(git, other, "theirs")
-    git("push", "-q", "origin", "HEAD:refs/pull/7/head", at=other)
-    git("push", "-q", "origin", "--delete", "r1")
-    git("fetch", "-q", "--prune", "origin")
+    updated()
     before = sorted(str(f) for f in (r / ".git").rglob("*"))
     assert run("--stopped") == ""
     assert sorted(str(f) for f in (r / ".git").rglob("*")) == before   # asking leaves nothing in the checkout
     commit(git, wt, "late")
     out = run("--stopped")
     assert "1 unpushed commit(s) on r1, newest " in out and out.endswith("add late")
+
+
+def test_so_it_does_for_a_checkout_with_its_own_way_to_the_remote(probe, updated, tmp_path, monkeypatch):
+    run, _, _, git = probe
+    updated()
+    monkeypatch.delenv("GIT_SSH")
+    git("config", "core.sshCommand", str(tmp_path / "ssh"))
+    assert run("--stopped") == ""
+
+
+def test_and_for_a_shallow_one(probe, updated, tmp_path):
+    run, r, wt, git = probe
+    commit(git, r, "b")
+    git("merge", "-q", "main", at=wt)
+    git("push", "-q", "origin", "main", "r1")
+    for c in (wt, r):   # a shallow clone in their place
+        shutil.rmtree(c)
+    subprocess.run(["git", "clone", "-q", "--depth", "1", "--no-single-branch", f"git.example:{tmp_path / 'origin.git'}", str(r)], check=True)
+    git("worktree", "add", "-q", str(wt), "r1")
+    updated()
+    assert run("--stopped") == ""
 
 
 def test_many_refs_and_pull_requests_take_no_more_git_calls_nor_longer_ones(merged, tmp_path, monkeypatch):

@@ -58,11 +58,16 @@ ask() {
 }
 # fetched <checkout> <unpushed> <asked, not here>: the unpushed still left once the ends
 # this checkout never fetched are (a pull request updated on GitHub). They go to a
-# repository of their own, which borrows the checkout's commits, so nothing here changes
+# repository of their own, which borrows the checkout's commits, where its history is cut
+# off and its own way in to the remotes, so nothing here changes
 fetched() {
   local t m left rc
   t=$(mktemp -d) || return 1
   git init -q --bare "$t" && echo "$1/.git/objects" > "$t/objects/info/alternates"
+  if [ -f "$1/.git/shallow" ]; then cp "$1/.git/shallow" "$t/shallow"; fi
+  while IFS= read -r -d "" m; do
+    git -C "$t" config --add "${m%%$'\n'*}" "${m#*$'\n'}"
+  done < <(git -C "$1" config --local -z --get-regexp "^(core\.sshcommand|credential\.|http\.)")
   while IFS= read -r m; do
     [ "$SECONDS" -lt 40 ] || break
     git -C "$t" remote add "$m" "$(git -C "$1" remote get-url "$m")"
