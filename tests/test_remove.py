@@ -704,6 +704,29 @@ def test_a_copy_behind_its_original_is_saved_by_what_the_original_has(probe, tmp
     assert "/roots/copy: 1 unpushed commit(s) on main, newest " in out and "/roots/repo:" not in out
 
 
+def test_a_copy_of_a_copy_is_saved_by_what_the_first_original_has(probe):
+    run, r, _, git = probe
+    c1, c2 = r.parent / "c1", r.parent / "c2"
+    subprocess.run(["git", "clone", "-q", str(r), str(c1)], check=True)
+    subprocess.run(["git", "clone", "-q", str(c1), str(c2)], check=True)
+    assert run("--stopped") == ""
+    commit(git, c2, "x")
+    out = run("--stopped")
+    assert "/roots/c2: 1 unpushed commit(s) on main, newest " in out and len(out.splitlines()) == 1
+
+
+def test_two_checkouts_that_are_each_others_remote_save_nothing(probe):
+    run, r, _, git = probe
+    c1, c2 = r.parent / "c1", r.parent / "c2"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(c1)], check=True)
+    commit(git, c1, "x")
+    subprocess.run(["git", "clone", "-q", str(c1), str(c2)], check=True)
+    git("remote", "add", "origin", str(c2), at=c1)
+    git("fetch", "-q", "origin", at=c1)
+    out = run("--stopped")
+    assert "/roots/c1: 1 unpushed commit(s) on main" in out and "/roots/c2: 1 unpushed commit(s) on main" in out
+
+
 def test_a_copy_made_in_the_sandbox_is_judged_by_what_its_original_has_saved(merged):
     run, r, wt, git = merged
     copy = r.parent / "copy"

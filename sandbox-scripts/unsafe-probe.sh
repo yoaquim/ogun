@@ -81,10 +81,12 @@ tracked() {
   done < <(git -C "$1" remote 2>/dev/null)
   tracking+=(--remotes)
 }
-# ask <checkout>: what its remotes' branches and pull requests end at: <commit> <remote>
-# <ref>. Only GitHub is asked, and the host's folders: a server anywhere else may be in this
-# sandbox too, under an address that doesn't say so. For a folder in this sandbox, what
-# that one's own remotes have: <commit> . (every commit, as a copy may lack the newest)
+# ask <checkout> [<folders on the way, each :like this:>]: what its remotes' branches and
+# pull requests end at: <commit> <remote> <ref>. Only GitHub is asked, and the host's
+# folders: a server anywhere else may be in this sandbox too, under an address that doesn't
+# say so. For a folder in this sandbox, what that one's own remotes have: <commit> . (every
+# commit, as a copy may lack the newest), and so on to the first original. One already on
+# the way ends it, or two that point at each other would never stop
 ask() {
   git -C "$1" remote | while IFS= read -r m; do
     [ "$SECONDS" -lt 40 ] || break
@@ -92,9 +94,9 @@ ask() {
     if [ "$w" = github ] || hosts "$w"; then
       within 10 git -C "$1" ls-remote "$m" "refs/heads/*" "refs/pull/*/head" </dev/null 2>/dev/null |
         awk -v m="$m" '{ print $1, m, $2 }'
-    elif [ "${w#/}" != "$w" ] && [ -z "${2:-}" ]; then
+    elif [ "${w#/}" != "$w" ] && [[ "${2:-}" != *":$w:"* ]]; then
       tracked "$w"
-      { git -C "$w" rev-list "${tracking[@]}" 2>/dev/null; ask "$w" once; } | awk 'NF { print $1, "." }'
+      { git -C "$w" rev-list "${tracking[@]}" 2>/dev/null; ask "$w" "${2:-}:$w:"; } | awk 'NF { print $1, "." }'
     fi
   done
 }
