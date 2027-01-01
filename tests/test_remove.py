@@ -332,6 +332,12 @@ def probe(tmp_path, stand_in, real_git, monkeypatch):
         monkeypatch.setenv(f"GIT_{k}_NAME", "t")
         monkeypatch.setenv(f"GIT_{k}_EMAIL", "t@t")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    # origin is reached as another machine is, by an ssh that runs what it's asked to here
+    ssh = tmp_path / "ssh"
+    ssh.write_text('#!/bin/sh\nfor last; do :; done\nexec sh -c "$last"\n')
+    ssh.chmod(0o755)
+    monkeypatch.setenv("GIT_SSH", str(ssh))
+    monkeypatch.setenv("GIT_SSH_VARIANT", "ssh")
     roots, origin, h = tmp_path / "roots", tmp_path / "origin.git", tmp_path / "phome"
     r = roots / "repo"
 
@@ -343,7 +349,7 @@ def probe(tmp_path, stand_in, real_git, monkeypatch):
     git("add", "a")
     git("commit", "-qm", "a")
     subprocess.run(["git", "clone", "-q", "--bare", str(r), str(origin)], check=True)
-    git("remote", "add", "origin", str(origin))
+    git("remote", "add", "origin", f"git.example:{origin}")
     git("fetch", "-q", "origin")
     wt = r / ".claude/worktrees/r1"
     git("worktree", "add", "-q", "-b", "r1", str(wt))
@@ -583,6 +589,19 @@ def test_a_remote_that_cant_be_asked_leaves_the_commits_unpushed(merged, tmp_pat
     assert "/roots/repo: 1 unpushed commit(s) on r1" in run("--stopped")
 
 
+@pytest.mark.parametrize("url", ["{}", "file://{}", "../../second", "near:x"])
+def test_a_remote_in_the_sandbox_itself_saves_nothing(merged, tmp_path, url):
+    """It goes away with the sandbox, wherever in it that is; near: is a rewrite to it."""
+    run, r, _, git = merged
+    commit(git, r, "x")
+    second = tmp_path / "second"
+    subprocess.run(["git", "clone", "-q", str(r), str(second)], check=True)
+    git("config", f"url.{second}/.git.insteadOf", "near:x")
+    git("remote", "add", "second", url.format(second))
+    subprocess.run(["git", "-C", str(r), "ls-remote", "-q", "second"], check=True, capture_output=True)   # it does answer
+    assert "1 unpushed commit(s) on main, newest " in run("--stopped")
+
+
 def test_a_pull_request_updated_elsewhere_still_holds_this_checkouts_commits(probe, tmp_path):
     """GitHub's Update branch, say: its newest commit was never fetched here."""
     run, r, wt, git = probe
@@ -620,12 +639,14 @@ def test_many_refs_and_pull_requests_take_no_more_git_calls_nor_longer_ones(merg
 
 
 def test_a_pull_request_this_checkout_never_had_changes_nothing(merged, tmp_path):
-    run, _, _, git = merged
+    run, _, wt, git = merged
     other = tmp_path / "other"
     subprocess.run(["git", "clone", "-q", str(tmp_path / "origin.git"), str(other)], check=True)
     commit(git, other, "theirs")
     git("push", "-q", "origin", "HEAD:refs/pull/8/head", at=other)
     assert run("--stopped") == ""
+    commit(git, wt, "late")   # what pull request 7 saved stays saved beside it
+    assert "1 unpushed commit(s) on r1, newest " in run("--stopped")
 
 
 def test_a_commit_on_a_detached_head_or_a_stash_counts_as_unpushed(probe):

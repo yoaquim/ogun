@@ -35,10 +35,23 @@ roots+=(${extra[@]+"${extra[@]}"})
 # stdin, as a big repository has more than a command line takes.
 within() { if command -v timeout >/dev/null; then timeout "$@"; else shift; "$@"; fi; }
 export GIT_TERMINAL_PROMPT=0 GIT_NO_LAZY_FETCH=1
+# outside <checkout> <remote>: it isn't a folder in this sandbox, which would go away with
+# it. A read-only mount is the host's. Told as git tells a path from a host, after any rewrite
+outside() {
+  local u
+  u=$(git -C "$1" ls-remote --get-url "$2" 2>/dev/null) || return 1
+  case "$u" in
+    file://*) u=${u#file://} ;;
+    *://*) return 0 ;;
+    *) case "${u%%/*}" in *:*) return 0 ;; esac ;;
+  esac
+  u=$(cd "$1" && cd -- "$u" 2>/dev/null && pwd -P) && is_ro "$u"
+}
 # ask <checkout>: what its remotes' branches and pull requests end at: <commit> <remote> <ref>
 ask() {
   git -C "$1" remote | while IFS= read -r m; do
     [ "$SECONDS" -lt 40 ] || break
+    outside "$1" "$m" || continue
     within 10 git -C "$1" ls-remote "$m" "refs/heads/*" "refs/pull/*/head" </dev/null 2>/dev/null |
       awk -v m="$m" '{ print $1, m, $2 }'
   done
@@ -47,7 +60,7 @@ ask() {
 # this checkout never fetched are (a pull request updated on GitHub). They go to a
 # repository of their own, which borrows the checkout's commits, so nothing here changes
 fetched() {
-  local t m rc
+  local t m left rc
   t=$(mktemp -d) || return 1
   git init -q --bare "$t" && echo "$1/.git/objects" > "$t/objects/info/alternates"
   while IFS= read -r m; do
@@ -56,9 +69,11 @@ fetched() {
     awk -v m="$m" '$2 == m { print "+" $3 ":refs/og/" m "/" $3 }' <<< "$3" |
       within 20 git -C "$t" fetch -q --no-tags --filter=tree:0 --stdin "$m" 2>/dev/null
   done < <(awk '{ print $2 }' <<< "$3" | sort -u)
-  { echo "$2"; git -C "$1" for-each-ref --format="^%(objectname)" refs/remotes; } | git -C "$t" rev-list --stdin --not --all 2>/dev/null
+  left=$({ echo "$2"; git -C "$1" for-each-ref --format="^%(objectname)" refs/remotes; } | git -C "$t" rev-list --stdin --not --all 2>/dev/null)
   rc=$?
   rm -rf "$t"
+  # the walk goes on into commits already found saved: only the unpushed asked about count
+  printf "%s\n" "$2" -- "$left" | awk '$1 == "--" { walked = 1; next } !walked { asked[$1] = 1; next } $1 in asked'
   return "$rc"
 }
 # unpushed <checkout>: every commit no remote has, newest first. Fails when git can't say
