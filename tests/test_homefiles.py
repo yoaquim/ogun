@@ -408,6 +408,14 @@ def test_nor_a_file_where_openappa_has_a_folder(box, cub, put, at):
     assert homefiles.copy("box", cub) and sent(box) == {}
 
 
+@pytest.mark.parametrize("rel", [".local/bin/clappa", ".config/sbx/og-profile", ".config/sbx/exchange-shared-root"])
+def test_nor_a_file_og_runs_or_writes_there_itself(box, cub, put, capfd, rel):
+    put(f"all/{rel}")
+    put("all/.local/bin/mine")
+    assert homefiles.copy("box", cub) and set(sent(box)) == {".local/bin/mine"}
+    assert f"files/all/{rel} isn't copied" in said(capfd)
+
+
 def test_without_ssh_keygen_nothing_is_copied_past_a_protected_key(box, cub, home, put, capfd, monkeypatch):
     keygen(home / "ssh/signer")
     monkeypatch.setenv("OG_PROTECTED_KEYS", str(home / "ssh/signer"))
