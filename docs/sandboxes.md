@@ -157,7 +157,10 @@ ogun rm <name> --force    # removes anyway
 ```
 
 `ogun rm` refuses while the sandbox has unpushed commits, uncommitted work (in the checkout
-or any worktree of it, the sandbox's own workspace searched wherever it was mounted from), or background Claude jobs still running. That
+or any worktree of it, the sandbox's own workspace searched wherever it was mounted from), or background Claude jobs
+mid-turn or waiting on you. It names the branches holding the commits. A commit counts as pushed when a remote
+branch has it or a pull request does, so squash merging and deleting the branch leaves nothing to warn about; the
+remote is asked for its pull requests, and when it can't be, those commits count as unpushed. That
 check ignores Claude Code's worktrees folder (each worktree is checked on its own), og's own
 files and read-only mounts. Past it, sbx asks its own y/N, and refuses a sandbox that's
 in use, such as an open ssh or attached session. `--force` skips all of it, sbx's y/N and
