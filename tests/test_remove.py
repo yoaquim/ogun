@@ -349,7 +349,7 @@ def probe(tmp_path, stand_in, real_git, monkeypatch):
     git("worktree", "add", "-q", "-b", "r1", str(wt))
     git("push", "-q", "origin", "r1")
 
-    def run(*mode, jobs=(), tty="", alive=None):
+    def run(*mode, jobs=(), tty="", alive=None, daemon=None, sessions=None):
         """alive: whether the jobs' processes still run, as Claude records them in
         sessions/; None for a Claude that keeps no such record."""
         if h.exists():
@@ -362,6 +362,10 @@ def probe(tmp_path, stand_in, real_git, monkeypatch):
                 pid = os.getpid() if alive else 2 ** 30   # past any system's highest
                 (h / f".claude/sessions/{i}.json").write_text(json.dumps({"pid": pid, "jobId": f"j{i}"}))
         h.mkdir(exist_ok=True)
+        if daemon:
+            shutil.copytree(daemon, h / ".claude/daemon")
+        if sessions:
+            shutil.copytree(sessions, h / ".claude/sessions")
         env = {**os.environ, "HOME": str(h), "OG_PROBE_ROOTS": str(roots), "PS_TTY": tty}
         return subprocess.run(["bash", "-c", PROBE.read_text(), "_", *mode], capture_output=True, text=True, env=env).stdout.strip()
 
@@ -470,6 +474,21 @@ def test_plain_rm_counts_only_sessions_at_work_and_running(probe, jobs, alive, c
     assert out.startswith(f"{count} background Claude job(s)") if count else out == ""
 
 
+@pytest.mark.parametrize(("roster", "counted"), [
+    ({"workers": {"j1": {"pid": os.getpid()}}}, True),
+    ({"workers": {"j1": {"pid": 2 ** 30}}}, False),
+    ({"workers": {"other": {"pid": os.getpid()}}}, False),   # in neither list: how Claude leaves a dead one
+    ("cut sho", True),                                       # can't be read: unknown
+])
+def test_a_job_only_the_daemons_list_has_counts_while_its_process_runs(probe, tmp_path, roster, counted):
+    run, *_ = probe
+    d = tmp_path / "daemon"
+    d.mkdir()
+    (d / "roster.json").write_text(roster if isinstance(roster, str) else json.dumps(roster))
+    out = run(jobs=("working",), alive=False, daemon=d)
+    assert out.startswith("1 background") if counted else out == ""
+
+
 def test_a_process_record_that_cant_be_read_counts_as_running(probe, tmp_path, monkeypatch):
     run, *_ = probe
     real = shutil.which("jq")
@@ -479,6 +498,17 @@ def test_a_process_record_that_cant_be_read_counts_as_running(probe, tmp_path, m
     (d / "jq").chmod(0o755)
     monkeypatch.setenv("PATH", f"{d}:{os.environ['PATH']}")
     assert run(jobs=("working",), alive=False).startswith("1 background")
+
+
+@pytest.mark.parametrize("record", [None, {"kind": "bg", "pid": os.getpid()}])
+def test_process_records_that_cant_settle_it_count_as_running(probe, tmp_path, record):
+    """None at all, or a live background one that names no job."""
+    run, *_ = probe
+    d = tmp_path / "sessions"
+    d.mkdir()
+    if record:
+        (d / "1.json").write_text(json.dumps(record))
+    assert run(jobs=("working",), sessions=d).startswith("1 background")
 
 
 def test_if_clean_counts_a_session_waiting_on_a_person_even_with_its_process_gone(probe):
@@ -551,6 +581,42 @@ def test_a_remote_that_cant_be_asked_leaves_the_commits_unpushed(merged, tmp_pat
     run, *_ = merged
     (tmp_path / "origin.git").rename(tmp_path / "away.git")
     assert "/roots/repo: 1 unpushed commit(s) on r1" in run("--stopped")
+
+
+def test_a_pull_request_updated_elsewhere_still_holds_this_checkouts_commits(probe, tmp_path):
+    """GitHub's Update branch, say: its newest commit was never fetched here."""
+    run, r, wt, git = probe
+    commit(git, wt, "c")
+    git("push", "-q", "origin", "r1")
+    other = tmp_path / "other"
+    subprocess.run(["git", "clone", "-q", "-b", "r1", str(tmp_path / "origin.git"), str(other)], check=True)
+    commit(git, other, "theirs")
+    git("push", "-q", "origin", "HEAD:refs/pull/7/head", at=other)
+    git("push", "-q", "origin", "--delete", "r1")
+    git("fetch", "-q", "--prune", "origin")
+    before = sorted(str(f) for f in (r / ".git").rglob("*"))
+    assert run("--stopped") == ""
+    assert sorted(str(f) for f in (r / ".git").rglob("*")) == before   # asking leaves nothing in the checkout
+    commit(git, wt, "late")
+    out = run("--stopped")
+    assert "1 unpushed commit(s) on r1, newest " in out and out.endswith("add late")
+
+
+def test_many_refs_and_pull_requests_take_no_more_git_calls_nor_longer_ones(merged, tmp_path, monkeypatch):
+    run, r, _, git = merged
+    stream = "".join(f"commit refs/tags/t{i}\ncommitter t <t@t> {i} +0000\ndata 1\nx\nfrom refs/heads/main^0\n\n" for i in range(200))
+    subprocess.run(["git", "-C", str(r), "fast-import", "--quiet"], input=stream, text=True, check=True)
+    git("push", "-q", "origin", "refs/tags/*:refs/pull/1*/head")
+    commit(git, r, "x")
+    calls = tmp_path / "calls"
+    d = tmp_path / "counted"
+    d.mkdir()
+    (d / "git").write_text(f'#!/bin/sh\necho "$*" >> {calls}\nexec {shutil.which("git")} "$@"\n')
+    (d / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{d}{os.pathsep}{os.environ['PATH']}")
+    assert "1 unpushed commit(s) on main, newest " in run("--stopped")
+    got = calls.read_text().splitlines()
+    assert len(got) < 20 and max(map(len, got)) < 1000
 
 
 def test_a_pull_request_this_checkout_never_had_changes_nothing(merged, tmp_path):

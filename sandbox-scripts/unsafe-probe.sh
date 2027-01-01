@@ -28,36 +28,63 @@ ro=""; while read -r _ mp _ opts _; do case ",$opts," in *,ro,*) ro="$ro $mp";; 
 is_ro() { for mp in $ro; do case "$1" in "$mp"|"$mp"/*) return 0;; esac; done; return 1; }
 read -ra roots <<< "${OG_PROBE_ROOTS:-/Users /home/agent}"   # split on spaces, never globbed
 roots+=(${extra[@]+"${extra[@]}"})
-# the remotes are asked within limits, so one that hangs can't use up the whole check's time
-limit=""; command -v timeout >/dev/null && limit="timeout 10"
-# on_remotes <checkout>: the commits its remotes' branches and pull requests end at, of
-# those it has. A squash merge puts new commits on main, so once the merged branch is
-# deleted only the pull request, which GitHub keeps, still holds the ones made here. A
-# remote that doesn't answer adds none, and its commits stay unpushed
-on_remotes() {
+# The remotes are asked within limits, so one that hangs can't use up the whole check's
+# time. A squash merge puts new commits on main, so once the merged branch is deleted only
+# the pull request, which GitHub keeps, still holds the ones made here. A remote that
+# doesn't answer saves nothing: its commits stay unpushed. Commits and refs go to git on
+# stdin, as a big repository has more than a command line takes.
+within() { if command -v timeout >/dev/null; then timeout "$@"; else shift; "$@"; fi; }
+export GIT_TERMINAL_PROMPT=0 GIT_NO_LAZY_FETCH=1
+# ask <checkout>: what its remotes' branches and pull requests end at: <commit> <remote> <ref>
+ask() {
   git -C "$1" remote | while IFS= read -r m; do
     [ "$SECONDS" -lt 40 ] || break
-    GIT_TERMINAL_PROMPT=0 $limit git -C "$1" ls-remote "$m" "refs/heads/*" "refs/pull/*/head" </dev/null 2>/dev/null
-  done | cut -f1 | sort -u | GIT_NO_LAZY_FETCH=1 git -C "$1" cat-file --batch-check="%(objectname) %(objecttype)" 2>/dev/null |
-    awk "\$2 == \"commit\" { print \$1 }"
+    within 10 git -C "$1" ls-remote "$m" "refs/heads/*" "refs/pull/*/head" </dev/null 2>/dev/null |
+      awk -v m="$m" '{ print $1, m, $2 }'
+  done
 }
-# holders <checkout> <saved commit>...: what has commits no remote does, three by name
+# fetched <checkout> <unpushed> <asked, not here>: the unpushed still left once the ends
+# this checkout never fetched are (a pull request updated on GitHub). They go to a
+# repository of their own, which borrows the checkout's commits, so nothing here changes
+fetched() {
+  local t m rc
+  t=$(mktemp -d) || return 1
+  git init -q --bare "$t" && echo "$1/.git/objects" > "$t/objects/info/alternates"
+  while IFS= read -r m; do
+    [ "$SECONDS" -lt 40 ] || break
+    git -C "$t" remote add "$m" "$(git -C "$1" remote get-url "$m")"
+    awk -v m="$m" '$2 == m { print "+" $3 ":refs/og/" m "/" $3 }' <<< "$3" |
+      within 20 git -C "$t" fetch -q --no-tags --filter=tree:0 --stdin "$m" 2>/dev/null
+  done < <(awk '{ print $2 }' <<< "$3" | sort -u)
+  { echo "$2"; git -C "$1" for-each-ref --format="^%(objectname)" refs/remotes; } | git -C "$t" rev-list --stdin --not --all 2>/dev/null
+  rc=$?
+  rm -rf "$t"
+  return "$rc"
+}
+# unpushed <checkout>: every commit no remote has, newest first. Fails when git can't say
+unpushed() {
+  local u asked here left
+  u=$(git -C "$1" rev-list --all --not --remotes 2>/dev/null) || return 1
+  if [ -n "$u" ] && asked=$(ask "$1") && [ -n "$asked" ]; then
+    here=$(awk '{ print $1 }' <<< "$asked" | sort -u | git -C "$1" cat-file --batch-check="%(objectname) %(objecttype)" 2>/dev/null |
+      awk '$2 == "commit" { print $1 }')
+    left=$(awk 'NF { print "^" $1 }' <<< "$here" | git -C "$1" rev-list --all --stdin --not --remotes 2>/dev/null) && u=$left
+    asked=$(printf "%s\n" "$here" "$asked" | awk 'NF == 1 { here[$1] = 1; next } NF && !($1 in here)')
+    if [ -n "$u" ] && [ -n "$asked" ]; then left=$(fetched "$1" "$u" "$asked") && u=$left; fi
+  fi
+  printf "%s" "$u"
+}
+# holders <checkout> <unpushed>: what ends at one of them, three by name
 holders() {
-  local r=$1 ref w h; shift
-  { git -C "$r" for-each-ref --format="%(refname)" | grep -v "^refs/remotes/" | while IFS= read -r ref; do
-      [ -n "$(git -C "$r" rev-list -1 "$ref" --not --remotes "$@" 2>/dev/null)" ] || continue
-      case "$ref" in
-        refs/heads/*) echo "${ref#refs/heads/}" ;;
-        refs/tags/*) echo "the tag ${ref#refs/tags/}" ;;
-        refs/stash) echo "a stash" ;;
-        *) echo "$ref" ;;
-      esac
-    done
-    git -C "$r" worktree list --porcelain | awk "/^worktree / { w = substr(\$0, 10) } /^HEAD / { h = \$2 } /^detached/ { print h, w }" |
-      while read -r h w; do
-        [ -n "$(git -C "$r" rev-list -1 "$h" --not --remotes "$@" 2>/dev/null)" ] && echo "a detached HEAD in $w"
-      done
-  } | awk "NR <= 3 { s = s (NR > 1 ? \", \" : \"\") \$0 } END { if (NR > 3) s = s \" and \" NR - 3 \" more\"; print s }"
+  { echo "$2"
+    git -C "$1" for-each-ref --format="%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end) %(refname)"
+    git -C "$1" worktree list --porcelain | awk '/^worktree / { w = substr($0, 10) } /^HEAD / { h = $2 } /^detached/ { print h, "a detached HEAD in " w }'
+  } | awk 'NF == 1 { left[$1] = 1; next }
+    !($1 in left) || $2 ~ /^refs\/remotes\// { next }
+    { name = substr($0, length($1) + 2)
+      sub(/^refs\/heads\//, "", name); sub(/^refs\/tags\//, "the tag ", name); sub(/^refs\/stash$/, "a stash", name)
+      if (++n <= 3) s = s (n > 1 ? ", " : "") name }
+    END { print s (n > 3 ? " and " n - 3 " more" : "") }'
 }
 # a workspace under a usual root is found twice: once is the report
 find "${roots[@]}" -maxdepth 6 -name .git -type d 2>/dev/null | sort -u | while IFS= read -r g; do
@@ -66,15 +93,10 @@ find "${roots[@]}" -maxdepth 6 -name .git -type d 2>/dev/null | sort -u | while 
   # refs are shared by every worktree: one count covers them all. Every
   # local ref and HEAD, not only branches: a detached HEAD, a stash or a
   # local tag holds commits a remote may not have
-  if l=$(git -C "$r" log --all --not --remotes --oneline 2>/dev/null); then
-    saved=()
-    if [ -n "$l" ]; then
-      while IFS= read -r c; do saved+=("$c"); done < <(on_remotes "$r")
-      left=$(git -C "$r" log --all --oneline --not --remotes ${saved[@]+"${saved[@]}"} 2>/dev/null) && l=$left
-    fi
+  if l=$(unpushed "$r"); then
     n=$(printf "%s" "$l" | grep -c .)
-    [ "$n" -gt 0 ] && echo "$r: $n unpushed commit(s) on $(holders "$r" ${saved[@]+"${saved[@]}"}), newest $(
-      git -C "$r" log -1 --all --format="%h %<(60,trunc)%s" --not --remotes ${saved[@]+"${saved[@]}"} 2>/dev/null | sed "s/ *$//")"
+    [ "$n" -gt 0 ] && echo "$r: $n unpushed commit(s) on $(holders "$r" "$l"), newest $(
+      git -C "$r" log -1 --format="%h %<(60,trunc)%s" "${l%%$'\n'*}" 2>/dev/null | sed "s/ *$//")"
   else
     echo "$r: git could not read its history — unsaved work unknown"
   fi
@@ -95,17 +117,25 @@ find "${roots[@]}" -maxdepth 6 -name .git -type d 2>/dev/null | sort -u | while 
   done
 done
 [ "$mode" = --stopped ] && exit 0
-# runs <job>: Claude keeps sessions/<pid>.json for each session; with no such records, or
-# one that can't be read, it can't be told, and the job counts as running
+# runs <job>: a live job is in both of Claude's lists, sessions/<pid>.json and its daemon's
+# roster, and a dead one is soon in neither, so either is enough. When they can't settle
+# it, the job counts as running: no lists, one that can't be read, or a live background
+# session that names no job
 runs() {
   [ -d "$HOME/.claude/sessions" ] || return 0
-  local s p
+  local s p seen=""
+  if [ -f "$HOME/.claude/daemon/roster.json" ]; then
+    seen=1
+    p=$(jq -r --arg j "$1" '.workers[$j].pid // empty' "$HOME/.claude/daemon/roster.json" 2>/dev/null) || return 0
+    [ -n "$p" ] && kill -0 "$p" 2>/dev/null && return 0
+  fi
   for s in "$HOME"/.claude/sessions/*.json; do
     [ -f "$s" ] || continue
-    p=$(jq -r --arg j "$1" "select(.jobId == \$j) | .pid" "$s" 2>/dev/null) || return 0
+    seen=1
+    p=$(jq -r --arg j "$1" 'select(.jobId == $j or (.kind == "bg" and .jobId == null)) | .pid' "$s" 2>/dev/null) || return 0
     [ -n "$p" ] && kill -0 "$p" 2>/dev/null && return 0
   done
-  return 1
+  [ -z "$seen" ]
 }
 j=0; for f in "$HOME"/.claude/jobs/*/state.json; do [ -f "$f" ] || continue
   st=$(jq -r ".state // .status // \"\"" "$f" 2>/dev/null | tr "[:upper:]" "[:lower:]")
