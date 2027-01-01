@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 
 import pytest
@@ -517,6 +518,15 @@ def test_process_records_that_cant_settle_it_count_as_running(probe, tmp_path, r
     assert run(jobs=("working",), sessions=d).startswith("1 background")
 
 
+@pytest.mark.parametrize("mode", [(), ("--idle-ok",)])
+@pytest.mark.parametrize("state", ['{"state": "wor', ""])
+def test_a_job_whose_state_cant_be_read_counts(probe, tmp_path, monkeypatch, mode, state):
+    run, *_ = probe
+    real = json.dumps
+    monkeypatch.setattr(json, "dumps", lambda x, **k: state if "state" in x else real(x, **k))
+    assert run(*mode, jobs=("working",), alive=True).startswith("1 background")
+
+
 def test_if_clean_counts_a_session_waiting_on_a_person_even_with_its_process_gone(probe):
     run, *_ = probe
     assert run("--idle-ok", jobs=("blocked",), alive=False).startswith("1 background")
@@ -589,17 +599,34 @@ def test_a_remote_that_cant_be_asked_leaves_the_commits_unpushed(merged, tmp_pat
     assert "/roots/repo: 1 unpushed commit(s) on r1" in run("--stopped")
 
 
-@pytest.mark.parametrize("url", ["{}", "file://{}", "../../second", "near:x"])
-def test_a_remote_in_the_sandbox_itself_saves_nothing(merged, tmp_path, url):
-    """It goes away with the sandbox, wherever in it that is; near: is a rewrite to it."""
+@pytest.mark.parametrize("fetched", [False, True])
+@pytest.mark.parametrize("url", ["{}", "file://{}", "../../second", "near:x", "localhost:{}", "git@127.0.0.1:{}", "[::1]:{}",
+                                 "ssh://git@LOCALHOST:22{}", f"ssh://{socket.gethostname()}{{}}"])
+def test_a_remote_in_the_sandbox_itself_saves_nothing(merged, tmp_path, url, fetched):
+    """It goes away with the sandbox, wherever in it that is, a folder or a server; near: is
+    a rewrite to one."""
     run, r, _, git = merged
     commit(git, r, "x")
     second = tmp_path / "second"
     subprocess.run(["git", "clone", "-q", str(r), str(second)], check=True)
     git("config", f"url.{second}/.git.insteadOf", "near:x")
     git("remote", "add", "second", url.format(second))
-    subprocess.run(["git", "-C", str(r), "ls-remote", "-q", "second"], check=True, capture_output=True)   # it does answer
-    assert "1 unpushed commit(s) on main, newest " in run("--stopped")
+    git("fetch" if fetched else "ls-remote", "-q", "second")   # it does answer
+    assert "/roots/repo: 1 unpushed commit(s) on main, newest " in run("--stopped")
+
+
+def test_a_copy_made_in_the_sandbox_is_judged_by_what_its_original_has_saved(merged):
+    run, r, wt, git = merged
+    copy = r.parent / "copy"
+    subprocess.run(["git", "clone", "-q", str(r), str(copy)], check=True)
+    git("checkout", "-q", "r1", at=copy)   # in the original's pull request
+    assert run("--stopped") == ""
+    commit(git, copy, "x")
+    out = run("--stopped")
+    assert "/roots/copy: 1 unpushed commit(s) on r1, newest " in out and "/roots/repo:" not in out
+    commit(git, wt, "late")
+    git("fetch", "-q", at=copy)   # neither has it from anywhere else
+    assert "/roots/repo: 1 unpushed commit(s) on r1" in run("--stopped")
 
 
 @pytest.fixture

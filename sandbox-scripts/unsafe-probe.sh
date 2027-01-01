@@ -35,25 +35,50 @@ roots+=(${extra[@]+"${extra[@]}"})
 # stdin, as a big repository has more than a command line takes.
 within() { if command -v timeout >/dev/null; then timeout "$@"; else shift; "$@"; fi; }
 export GIT_TERMINAL_PROMPT=0 GIT_NO_LAZY_FETCH=1
-# outside <checkout> <remote>: it isn't a folder in this sandbox, which would go away with
-# it. A read-only mount is the host's. Told as git tells a path from a host, after any rewrite
-outside() {
-  local u
-  u=$(git -C "$1" ls-remote --get-url "$2" 2>/dev/null) || return 1
+# A remote inside this sandbox, a folder or a server, goes away with it, so it saves nothing.
+self=$(hostname 2>/dev/null | tr "[:upper:]" "[:lower:]")
+# at <checkout> <remote>: where it is, after any rewrite: a folder's path, "here" for a
+# server in this sandbox, else "away". A path is told from a host as git tells them
+at() {
+  local u h
+  u=$(git -C "$1" ls-remote --get-url "$2" 2>/dev/null) || { echo here; return; }
   case "$u" in
-    file://*) u=${u#file://} ;;
-    *://*) return 0 ;;
-    *) case "${u%%/*}" in *:*) return 0 ;; esac ;;
+    file://*) u=${u#file://}; h="" ;;
+    [a-z]*::*) echo here; return ;;   # a helper's: no telling where it goes
+    *://*) h=${u#*://}; h=${h%%/*} ;;
+    *) h=${u%%/*}; case "$h" in *:*) ;; *) h="" ;; esac ;;
   esac
-  u=$(cd "$1" && cd -- "$u" 2>/dev/null && pwd -P) && is_ro "$u"
+  if [ -z "$h" ]; then (cd "$1" && cd -- "$u" 2>/dev/null && pwd -P) || echo here; return; fi
+  h=$(tr "[:upper:]" "[:lower:]" <<< "${h##*@}")
+  case "$h" in
+    localhost|localhost:*|127.*|0.0.0.0*|"[::1]"*|"${self:-localhost}"|"${self:-localhost}":*) echo here ;;
+    *) echo away ;;
+  esac
 }
-# ask <checkout>: what its remotes' branches and pull requests end at: <commit> <remote> <ref>
+# outside <where>: not in this sandbox. A read-only mount is the host's
+outside() { [ "$1" = away ] || { [ "$1" != here ] && is_ro "$1"; }; }
+# tracked <checkout>: sets tracking to git's arguments for what it last saw on the remotes outside
+tracked() {
+  local m
+  tracking=()
+  while IFS= read -r m; do
+    outside "$(at "$1" "$m")" || tracking+=("--exclude=$m/*")
+  done < <(git -C "$1" remote 2>/dev/null)
+  tracking+=(--remotes)
+}
+# ask <checkout>: what its remotes' branches and pull requests end at: <commit> <remote>
+# <ref>. For a folder in this sandbox, what that one's own remotes outside have: <commit> .
 ask() {
   git -C "$1" remote | while IFS= read -r m; do
     [ "$SECONDS" -lt 40 ] || break
-    outside "$1" "$m" || continue
-    within 10 git -C "$1" ls-remote "$m" "refs/heads/*" "refs/pull/*/head" </dev/null 2>/dev/null |
-      awk -v m="$m" '{ print $1, m, $2 }'
+    w=$(at "$1" "$m")
+    if outside "$w"; then
+      within 10 git -C "$1" ls-remote "$m" "refs/heads/*" "refs/pull/*/head" </dev/null 2>/dev/null |
+        awk -v m="$m" '{ print $1, m, $2 }'
+    elif [ "$w" != here ] && [ -z "${2:-}" ]; then
+      tracked "$w"
+      { git -C "$w" rev-parse "${tracking[@]}" 2>/dev/null; ask "$w" once; } | awk 'NF { print $1, "." }'
+    fi
   done
 }
 # fetched <checkout> <unpushed> <asked, not here>: the unpushed still left once the ends
@@ -74,7 +99,7 @@ fetched() {
     awk -v m="$m" '$2 == m { print "+" $3 ":refs/og/" m "/" $3 }' <<< "$3" |
       within 20 git -C "$t" fetch -q --no-tags --filter=tree:0 --stdin "$m" 2>/dev/null
   done < <(awk '{ print $2 }' <<< "$3" | sort -u)
-  left=$({ echo "$2"; git -C "$1" for-each-ref --format="^%(objectname)" refs/remotes; } | git -C "$t" rev-list --stdin --not --all 2>/dev/null)
+  left=$({ echo "$2"; git -C "$1" rev-parse "${tracking[@]}" | sed "s/^/^/"; } | git -C "$t" rev-list --stdin --not --all 2>/dev/null)
   rc=$?
   rm -rf "$t"
   # the walk goes on into commits already found saved: only the unpushed asked about count
@@ -83,13 +108,14 @@ fetched() {
 }
 # unpushed <checkout>: every commit no remote has, newest first. Fails when git can't say
 unpushed() {
-  local u asked here left
-  u=$(git -C "$1" rev-list --all --not --remotes 2>/dev/null) || return 1
+  local u asked here left tracking
+  tracked "$1"
+  u=$(git -C "$1" rev-list "--exclude=refs/remotes/*" --all --not "${tracking[@]}" 2>/dev/null) || return 1
   if [ -n "$u" ] && asked=$(ask "$1") && [ -n "$asked" ]; then
     here=$(awk '{ print $1 }' <<< "$asked" | sort -u | git -C "$1" cat-file --batch-check="%(objectname) %(objecttype)" 2>/dev/null |
       awk '$2 == "commit" { print $1 }')
-    left=$(awk 'NF { print "^" $1 }' <<< "$here" | git -C "$1" rev-list --all --stdin --not --remotes 2>/dev/null) && u=$left
-    asked=$(printf "%s\n" "$here" "$asked" | awk 'NF == 1 { here[$1] = 1; next } NF && !($1 in here)')
+    left=$(awk 'NF { print "^" $1 }' <<< "$here" | git -C "$1" rev-list "--exclude=refs/remotes/*" --all --stdin --not "${tracking[@]}" 2>/dev/null) && u=$left
+    asked=$(printf "%s\n" "$here" "$asked" | awk 'NF == 1 { here[$1] = 1; next } NF && $2 != "." && !($1 in here)')
     if [ -n "$u" ] && [ -n "$asked" ]; then left=$(fetched "$1" "$u" "$asked") && u=$left; fi
   fi
   printf "%s" "$u"
@@ -138,7 +164,7 @@ find "${roots[@]}" -maxdepth 6 -name .git -type d 2>/dev/null | sort -u | while 
 done
 [ "$mode" = --stopped ] && exit 0
 # runs <job>: a live job is in both of Claude's lists, sessions/<pid>.json and its daemon's
-# roster, and a dead one is soon in neither, so either is enough. When they can't settle
+# roster, and a stopped one is soon in neither, so either is enough. When they can't settle
 # it, the job counts as running: no lists, one that can't be read, or a live background
 # session that names no job
 runs() {
@@ -158,9 +184,12 @@ runs() {
   [ -z "$seen" ]
 }
 j=0; for f in "$HOME"/.claude/jobs/*/state.json; do [ -f "$f" ] || continue
-  st=$(jq -r ".state // .status // \"\"" "$f" 2>/dev/null | tr "[:upper:]" "[:lower:]")
+  # a state that can't be read is unknown, so it counts
+  { [ -s "$f" ] && st=$(jq -r ".state // .status // \"\"" "$f" 2>/dev/null); } || st=working
+  st=$(tr "[:upper:]" "[:lower:]" <<< "$st")
   # a session whose turn ended (a finished job sits idle, alive) loses nothing. One whose
-  # process died left its last state behind for good: --idle-ok, which asks no one, keeps it
+  # process is gone keeps its last state, and may go on when Claude next starts: --idle-ok,
+  # which asks no one, keeps it
   if [ "$mode" = --idle-ok ]; then
     case "$st" in working|running|busy|needs_input|blocked) j=$((j+1));; esac
   else
