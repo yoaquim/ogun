@@ -253,6 +253,54 @@ def test_a_protected_key_og_cant_identify_stops_og_asking_for_its_pub(ssh, keys,
     assert sshkeys.keys_check()
 
 
+@pytest.mark.parametrize("first", ["deploy", "deploy.pub"], ids=["after a private key", "after a public key"])
+@pytest.mark.parametrize("second", ["signer", "signer.pub"], ids=["private", "public"])
+def test_a_protected_key_is_found_anywhere_in_a_file_not_only_first(ssh, keys, capfd, first, second):
+    (ssh / "sandbox/both").write_bytes((keys / first).read_bytes() + (keys / second).read_bytes())
+    assert refused(capfd, f"{ssh}/sandbox/both is the key in {ssh}/signer")
+
+
+def test_every_private_key_in_a_file_must_be_one_og_can_identify(ssh, keys, pem, capfd):
+    both = ssh / "sandbox/both"
+    both.write_bytes((keys / "deploy").read_bytes() + (keys / "locked").read_bytes())
+    assert sshkeys.keys_check()
+    for known in ("deploy", "deploy.pub"):
+        both.write_bytes((keys / known).read_bytes() + pem.read_bytes())
+        assert refused(capfd, "can't identify")
+    shutil.copy(f"{pem}.pub", ssh / "sandbox/both.pub")
+    assert sshkeys.keys_check()   # one private key, and its .pub
+    both.write_bytes((keys / "deploy").read_bytes() + pem.read_bytes())
+    assert refused(capfd, "can't identify")   # two: a .pub can't say which it's for
+
+
+@pytest.mark.parametrize("before", ["deploy", None], ids=["another key", "a line of text"])
+def test_a_protected_files_key_is_protected_whatever_comes_before_it(ssh, keys, capfd, monkeypatch, before):
+    top = (keys / before).read_bytes() if before else b"my signing key\n"
+    (ssh / "mine").write_bytes(top + (keys / "signer").read_bytes())
+    monkeypatch.setenv("OG_PROTECTED_KEYS", f"{ssh}/mine")
+    put(ssh, keys, "signer", as_="id")
+    assert refused(capfd, f"is the key in {ssh}/mine")
+
+
+def test_a_protected_file_with_a_key_og_cant_identify_after_one_it_can_stops_og(ssh, keys, pem, monkeypatch):
+    put(ssh, keys, "peer")
+    (ssh / "mine").write_bytes((keys / "deploy").read_bytes() + pem.read_bytes())
+    monkeypatch.setenv("OG_PROTECTED_KEYS", f"{ssh}/mine")
+    with pytest.raises(settings.Unreadable, match="mine"):
+        sshkeys.keys_check()
+
+
+@pytest.mark.parametrize("text", [b"not a key\n", b"\xff\xfe\x00"], ids=["text", "bytes"])
+def test_a_protected_file_og_finds_no_key_in_stops_og_an_empty_one_doesnt(ssh, keys, monkeypatch, text):
+    put(ssh, keys, "deploy")
+    monkeypatch.setenv("OG_PROTECTED_KEYS", f"{ssh}/mine")
+    (ssh / "mine").write_bytes(b"\n# nobody yet\n")
+    assert sshkeys.keys_check()
+    (ssh / "mine").write_bytes(text)
+    with pytest.raises(settings.Unreadable, match=r"no key in .*mine"):
+        sshkeys.keys_check()
+
+
 def test_a_protected_path_that_isnt_a_full_path_stops_og_naming_it(ssh, monkeypatch):
     monkeypatch.setenv("OG_PROTECTED_KEYS", "signer")
     with pytest.raises(settings.Unreadable, match="protected_keys"):
@@ -375,6 +423,20 @@ def test_no_mount_ssh_left_unset(tmp_path):
     h.mkdir()
     assert setup(h, tmp_path / "no-such-mount").returncode == 0
     assert not (h / ".ssh/config").exists()
+
+
+@pytest.mark.parametrize("names", [(), ("deploy",), ("locked",), ("signing",), ("signing", "deploy"), ("deploy.pub",), (".deploy",),
+                                   ("sub/deploy",), ("README",), ("late",)], ids=lambda n: " and ".join(n) or "none")
+def test_og_knows_when_the_script_writes_an_ssh_config(ssh, keys, tmp_path, names):
+    for n in names:
+        f = ssh / "sandbox" / n
+        f.parent.mkdir(exist_ok=True)
+        held = {"README": b"notes\n", "late": b"a note\n" + (keys / "deploy").read_bytes()}
+        f.write_bytes(held[n] if n in held else (keys / f.name.lstrip(".")).read_bytes())
+    h = tmp_path / "h"
+    h.mkdir()
+    assert setup(h, ssh / "sandbox").returncode == 0
+    assert sshkeys.login_key() == (h / ".ssh/config").exists()
 
 
 # ── a key named signing: commit signing, not login ──

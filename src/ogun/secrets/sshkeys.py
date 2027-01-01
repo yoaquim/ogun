@@ -9,6 +9,7 @@ guards:
   copy what's there, so a protected key (protected_keys) is refused, and so is a
   symlink (it could point at one)."""
 
+import glob
 import os
 import re
 import shutil
@@ -67,6 +68,7 @@ KEY_TYPE_RE = re.compile(r"(?:ssh-(?:ed25519|rsa|dss)|ecdsa-sha2-nistp(?:256|384
 
 
 PRIVATE_KEY_RE = re.compile(rb"^-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----", re.M)
+PRIVATE_BLOCK_RE = re.compile(rb"^-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----.*?^-----END \1-----[^\n]*\n?", re.M | re.S)
 
 
 def is_key_file(p: Path) -> bool:
@@ -106,6 +108,22 @@ def keys_dir(quiet: bool = False) -> str:
     return str(d) if d.is_dir() else ""
 
 
+def login_key() -> bool:
+    """Whether sandbox-ssh.sh finds a key to log in with in the folder, and so writes
+    ~/.ssh/config inside: a private key at its top, by its first line, not named signing."""
+    d = keys_dir(quiet=True)
+    for f in glob.glob(os.path.join(glob.escape(d), "*")) if d else ():
+        if os.path.islink(f) or not os.path.isfile(f) or f.endswith(".pub") or os.path.basename(f) == "signing":
+            continue
+        try:
+            with open(f, "rb") as src:
+                if re.search(rb"-----BEGIN .*PRIVATE KEY-----", src.readline()):
+                    return True
+        except OSError:
+            continue
+    return False
+
+
 def _keygen(*args: str, stdin: bytes | None = None) -> str:
     p = subprocess.run(["ssh-keygen", *args], input=stdin if stdin is not None else b"", capture_output=True, check=False)
     return p.stdout.decode("utf-8", "replace")
@@ -141,10 +159,36 @@ def fps(f: str) -> set[str]:
     return out
 
 
+def all_fps(f: str) -> tuple[set[str], bool]:
+    """The fingerprints of every key in a file, and whether each private one has any.
+    ssh-keygen names only the first key of a file that starts with a private one, and passes
+    over a private one below a public one, so each is asked about apart from the rest. A .pub
+    beside the file speaks for its private key only when it holds one."""
+    data = Path(f).read_bytes()
+    blocks = [m[0] for m in PRIVATE_BLOCK_RE.finditer(data)]
+    rest = PRIVATE_BLOCK_RE.sub(b"", data)
+    if not blocks or (len(blocks) == 1 and not rest.strip()):
+        found = fps(f)
+        return found, bool(found) or not PRIVATE_KEY_RE.search(data)
+    with tempfile.TemporaryDirectory() as t:
+        k = Path(t, "k")
+        k.write_bytes(rest)
+        found, known = fps(str(k)), not PRIVATE_KEY_RE.search(rest)
+        if len(blocks) == 1 and os.path.isfile(f"{f}.pub"):
+            shutil.copyfile(f"{f}.pub", f"{k}.pub")
+        for b in blocks:
+            k.write_bytes(b)
+            k.chmod(0o600)
+            mine = fps(str(k))
+            found |= mine
+            known = known and bool(mine)
+    return found, known
+
+
 def signer_fps(f: Path) -> set[str]:
     """The keys an allowed-signers file trusts: each line's first key type and its key."""
     try:
-        lines = f.read_text().splitlines()
+        lines = f.read_text(errors="replace").splitlines()
     except OSError:
         return set()
     keys = []
@@ -171,28 +215,38 @@ def protected_fps() -> dict[str, str]:
         if not p.is_file():
             continue
         try:
-            p.read_bytes()
+            data = p.read_bytes()
         except OSError as e:
             raise settings.Unreadable(f"protected_keys: {log.path(p)} can't be read ({e.strerror or e})") from None
-        if is_key_file(p):
-            mine = fps(str(p)) | (fps(f"{p}.pub") if Path(f"{p}.pub").is_file() else set())
-            if not mine:
-                raise settings.Unreadable(f"protected_keys: og can't identify the key in {log.path(p)} (is it locked?); put its .pub beside it")
-            for fp in mine:
+        if is_key_file(p) or PRIVATE_KEY_RE.search(data):
+            mine, known = all_fps(str(p))
+            if not mine or not known:
+                raise settings.Unreadable(f"protected_keys: og can't identify the key in {log.path(p)} (is it locked?); "
+                                          "put it in a file of its own, with its .pub beside it")
+            for fp in mine | (fps(f"{p}.pub") if Path(f"{p}.pub").is_file() else set()):
                 kept.setdefault(fp, f"is the key in {p}")
         else:
-            for fp in signer_fps(p):
+            mine = signer_fps(p)
+            if not mine and any(x.strip() and not x.lstrip().startswith(b"#") for x in data.splitlines()):
+                raise settings.Unreadable(f"protected_keys: og finds no key in {log.path(p)}")
+            for fp in mine:
                 kept.setdefault(fp, f"is a key {p} trusts")
     return kept
 
 
 def barred(f: str, kept: dict[str, str]) -> str:
-    """Why the file may not go into a sandbox: it's one of the protected keys (kept, from
-    protected_fps), or a private key that could be one. "" when it may."""
-    found = fps(f)
-    if kept and not found and PRIVATE_KEY_RE.search(Path(f).read_bytes()):
-        return "is a locked private key og can't identify, so it may be one protected_keys keeps out of sandboxes (its .pub beside it would tell)"
-    return next((f"{kept[fp]}, which protected_keys keeps out of sandboxes ({fp})" for fp in sorted(found) if fp in kept), "")
+    """Why the file may not go into a sandbox: a key in it is one of the protected ones (kept,
+    from protected_fps), or a private key that could be one. "" when it may."""
+    if not kept:
+        return ""
+    found, known = all_fps(f)
+    for fp in sorted(found):
+        if fp in kept:
+            return f"{kept[fp]}, which protected_keys keeps out of sandboxes ({fp})"
+    if not known:
+        return ("is a locked private key og can't identify, or holds one, so it may be one protected_keys keeps out of sandboxes "
+                "(in a file of its own, its .pub beside it would tell)")
+    return ""
 
 
 def keys_check(cmd: str = "") -> bool:
