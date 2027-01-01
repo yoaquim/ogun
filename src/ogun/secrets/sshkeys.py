@@ -159,6 +159,28 @@ def signer_fps(f: Path) -> set[str]:
     return _sha(_keygen("-lf", "-", stdin=("\n".join(keys) + "\n").encode())) if keys else set()
 
 
+def protected_fps() -> dict[str, str]:
+    """Each protected key's fingerprint, and how it's protected: as a key file, or by a
+    signers file trusting it."""
+    kept: dict[str, str] = {}
+    for p in protected_keys():
+        if not p.is_file():
+            continue
+        if is_key_file(p):
+            for fp in fps(str(p)) | (fps(f"{p}.pub") if Path(f"{p}.pub").is_file() else set()):
+                kept.setdefault(fp, f"is the key in {p}")
+        else:
+            for fp in signer_fps(p):
+                kept.setdefault(fp, f"is a key {p} trusts")
+    return kept
+
+
+def barred(f: str, kept: dict[str, str]) -> str:
+    """Why the file may not go into a sandbox: it's one of the protected keys (kept, from
+    protected_fps). "" when it may."""
+    return next((f"{kept[fp]}, which protected_keys keeps out of sandboxes ({fp})" for fp in sorted(fps(f)) if fp in kept), "")
+
+
 def keys_check(cmd: str = "") -> bool:
     """The folder is absent or safe to mount: no symlink at any depth, and no key
     protected_keys keeps out, its own or one a signers file it names trusts."""
@@ -185,21 +207,10 @@ def keys_check(cmd: str = "") -> bool:
     if shutil.which("ssh-keygen") is None:
         log.err(f"{who}: ssh-keygen isn't installed, so {d} can't be checked for trusted keys; it won't be mounted")
         return False
-    # each protected key's fingerprint, and how it's protected: a key file, or a signers file trusting it
-    kept: dict[str, str] = {}
-    for p in protected_keys():
-        if not p.is_file():
-            continue
-        if is_key_file(p):
-            for fp in fps(str(p)) | (fps(f"{p}.pub") if Path(f"{p}.pub").is_file() else set()):
-                kept.setdefault(fp, f"is the key in {p}")
-        else:
-            for fp in signer_fps(p):
-                kept.setdefault(fp, f"is a key {p} trusts")
+    kept = protected_fps()
     for f in files:
-        for fp in sorted(fps(f)):
-            if fp in kept:
-                log.err(f"{who}: {f} {kept[fp]}, which protected_keys keeps out of sandboxes ({fp}): "
-                        f"every sandbox can read and copy {d}, so it can't go there. Remove it.")
-                return False
+        why = barred(f, kept)
+        if why:
+            log.err(f"{who}: {f} {why}: every sandbox can read and copy {d}, so it can't go there. Remove it.")
+            return False
     return True
