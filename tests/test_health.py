@@ -223,6 +223,16 @@ def doctor(fakes, home, og):
     return run
 
 
+def test_doctor_finds_the_baseline_in_a_table_with_a_status_column(doctor, monkeypatch):
+    plain = baseline_rules()
+    head, *rows = plain.splitlines()
+    table = "\n".join([head.replace("PROTOCOLS   RESOURCES", "PROTOCOLS   STATUS   RESOURCES"),
+                       *(r.rsplit("  ", 1)[0] + "  active  " + r.rsplit("  ", 1)[1] for r in rows)]) + "\n"
+    monkeypatch.setattr("test_health.baseline_rules", lambda drop=None: table)
+    code, out, _ = doctor()
+    assert code == 0 and "baseline: in place" in out
+
+
 def test_doctor_all_well_sbxs_checks_an_update_with_brews_command_then_ogs_exit_0_nothing_changed(doctor):
     code, out, writes = doctor()
     assert code == 0 and writes == []

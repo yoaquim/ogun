@@ -110,11 +110,59 @@ def test_a_refusal_with_no_command_named_is_og_policys(fakes, capfd):
 
 # sbx's real `policy ls --wide` layout
 LS_HEAD = "SOURCE   CREATED VIA   APPLIES TO   POLICY   POLICY_ID   RULE   RULE_ID   TYPE   METHOD   PATH   DECISION   PROTOCOLS   RESOURCES"
-LS_ROW = "  -  -  network  -  -  allow  tcp"
+LS_ROW = "  network  -  -  allow  tcp"
 
 
 def rule(scope: str, res: str, via: str = "added", row: str = LS_ROW) -> str:
     return f"local    {via}  {scope}  -  pol  -  id{row}  {res}"
+
+
+# the layout since sbx added a STATUS column, and a row as sbx pads it
+LS_HEAD_STATUS = LS_HEAD.replace("PROTOCOLS   RESOURCES", "PROTOCOLS   STATUS                       RESOURCES")
+WITH_STATUS = f"""{LS_HEAD_STATUS}
+local    added         all                          -        p1          -      id1       network   -          -                       allow      tcp         active                       deb.debian.org
+{" " * 90}
+local    added         sandbox:cub                  -        p2          -      id2       http      GET,HEAD   /**                     allow      -           inactive (another rule wins)   dl.example.com
+                                                                                                                                                                 mirror.example.com
+kit      provisioned   sandbox:cub                  -        p0          kit:cub   id0    network   -          -                       allow      tcp         active                       api.anthropic.com:443
+"""
+WITHOUT_STATUS = f"""{LS_HEAD}
+local  added  all  -  p1  -  id1  network  -  -  allow  tcp  deb.debian.org
+local  added  sandbox:cub  -  p2  -  id2  http  GET,HEAD  /**  allow  -  dl.example.com
+                                                           mirror.example.com
+kit  provisioned  sandbox:cub  -  p0  kit:cub  id0  network  -  -  allow  tcp  api.anthropic.com:443
+"""
+THREE_RULES = [
+    {"scope": "all", "via": "added", "id": "id1", "type": "network", "method": "-", "path": "-", "decision": "allow", "res": ["deb.debian.org"]},
+    {"scope": "sandbox:cub", "via": "added", "id": "id2", "type": "http", "method": "GET,HEAD", "path": "/**", "decision": "allow",
+     "res": ["dl.example.com", "mirror.example.com"]},
+    {"scope": "sandbox:cub", "via": "provisioned", "id": "id0", "type": "network", "method": "-", "path": "-", "decision": "allow",
+     "res": ["api.anthropic.com:443"]},
+]
+
+
+@pytest.mark.parametrize("table", [WITH_STATUS, WITHOUT_STATUS], ids=["with STATUS", "without"])
+def test_the_rule_table_reads_the_same_whichever_columns_sbx_prints(fakes, table):
+    # by the header's names: a column sbx adds, a status of several words, a padded row
+    fakes.sbx.answer(["policy", "ls"], stdout=table)
+    assert ruletable.read_rules() == THREE_RULES
+
+
+def test_a_rule_of_another_type_is_left_out_and_no_table_is_no_rules(fakes):
+    fakes.sbx.answer(["policy", "ls"], stdout=f"{LS_HEAD_STATUS}\nlocal  added  all  -  p1  -  id1  filesystem  -  -  allow  -  active  /tmp\n")
+    assert ruletable.read_rules() == []
+    fakes.sbx.answer(["policy", "ls"], stdout="")
+    assert ruletable.read_rules() == []
+
+
+@pytest.mark.parametrize("table", [
+    WITH_STATUS.replace("   TYPE   ", "   KIND   "),                       # a column og needs, renamed
+    WITH_STATUS.replace("   active   ", "   ", 1),                           # a row with a cell fewer than the header
+    "\n".join(WITHOUT_STATUS.splitlines()[1:]) + "\n",                      # rows under no header
+], ids=["a needed column gone", "a short row", "no header"])
+def test_a_table_og_cant_place_is_unread_never_an_empty_list(fakes, table):
+    fakes.sbx.answer(["policy", "ls"], stdout=table)
+    assert ruletable.read_rules() is None
 
 
 def policy_sbx(fakes, *, get="false\n", rules="", listing="", back=None, rm_fail=False):
@@ -1008,6 +1056,16 @@ def test_rm_takes_back_a_domains_rules_by_id_read_only_too_no_y_n_for_a_sandbox_
     for args in (["cub", "docs.example.com"], ["cub", "dl.example.com"], ["--all", "deb.debian.org"]):
         og("net", *args, "--rm")
     assert acted(s) == [rm_net("id2"), rm_net("id3"), rm_net("id1", sb="")]
+
+
+def test_a_table_og_cant_place_shows_and_removes_nothing_and_says_it_couldnt_read_the_rules(og, cub):
+    s = cub(rules=NET_RULES.replace("   TYPE   ", "   KIND   "))
+    for args in (["cub"], ["cub", "docs.example.com", "--rm"]):
+        code, out, err = og("net", *args)
+        # sbx answered; it is og that can't place the table, so og doesn't say sbx failed
+        assert code == 1 and "couldn't read sbx's rules" in out + err and "failed" not in out + err
+        assert "docs.example.com" not in out
+    assert acted(s) == []
 
 
 def test_a_host_sharing_a_rule_the_rule_goes_the_other_host_set_again_as_it_was(og, cub):
