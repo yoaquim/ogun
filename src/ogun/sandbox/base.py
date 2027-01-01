@@ -118,12 +118,12 @@ def _quoted(s: str) -> str:
 def setup(sb: str) -> bool:
     """A sandbox's setup, in order: the ssh-agent probe (an existing sandbox is
     probed too: it may predate the restart), apt tools (best effort), the
-    latest Claude Code, the provision command (must succeed when set),
-    ssh keys from the mounted folder (checked again every time: the folder is
+    latest Claude Code, og's guide for the agent (best effort), the provision
+    command (must succeed when set), ssh keys from the mounted folder (checked again every time: the folder is
     live), the docker relay, the exchange's shared root. False: stop, nothing
     after it runs."""
     from ogun.exchange import folders
-    from ogun.sandbox import session
+    from ogun.sandbox import guide, session
     from ogun.secrets import sshkeys
     if not sshkeys.agent_absent(sb):
         return False
@@ -131,6 +131,7 @@ def setup(sb: str) -> bool:
         return False
     claude_update(sb)
     mount_links(sb)
+    guide.write(sb)
     log.step("provision")
     p = session.provision(sb)
     if p is not None and p.returncode:

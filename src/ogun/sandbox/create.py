@@ -12,7 +12,7 @@ from pathlib import Path
 
 from ogun.core import boxes, config, log, naming, sbx, settings
 from ogun.net import baseline, egress, pushrules
-from ogun.sandbox import appa, choose, envfile, facts, init, template
+from ogun.sandbox import appa, choose, envfile, facts, guide, init, template
 
 # ── the create itself ──
 
@@ -231,6 +231,7 @@ def create(name: str, org: str, d: str, kind: str = "session", item: str = "", a
                 "Choose a profile (OG_PROFILE, or ~/.config/ogun/profile) or set token_name (docs/appendix/flags-and-env.md)")
         return False
     baseline.baseline_lists()   # a [baseline] og can't read stops here, not with the sandbox half set up
+    guide.on()                  # and so does an agent_guide that's neither on nor off
     # secret grants: asked about before anything exists, so a "no" leaves no half-made sandbox
     given = approval.approved(d)
     sshkd = sshkeys.keys_dir()

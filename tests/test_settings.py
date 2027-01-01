@@ -12,7 +12,7 @@ import pytest
 from ogun.core import paths, settings
 from ogun.exchange import folders, screen
 from ogun.net import egress
-from ogun.sandbox import appa, base, create, envfile, remove, session
+from ogun.sandbox import appa, base, create, envfile, guide, remove, session
 from ogun.secrets import approval, github, sshkeys, token
 
 
@@ -37,6 +37,7 @@ READERS = [
     ("token_name", github.token_name, "", "home"),
     ("token_suffix", github.token_suffix, "", "-work"),
     ("provision", session.provision_command, "", "/x/provision.sh"),
+    ("agent_guide", lambda: "on" if guide.on() else "off", "on", "off"),
     ("skills_dir", create.skills_dir, "", "/x/skills-src"),
     ("github_owners", lambda: " ".join(f"{k}={v}" for k, v in token.github_owners().items()), "", "acme=acme-corp"),
     ("protected_keys", lambda: ":".join(str(p) for p in sshkeys.protected_keys()), f"{H}/.ssh/allowed_signers",
