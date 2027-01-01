@@ -15,7 +15,7 @@ import threading
 
 import pytest
 
-from ogun.core import paths
+from ogun.core import paths, settings
 from ogun.secrets import sshkeys
 
 SCRIPT = paths.SCRIPTS / "sandbox-ssh.sh"
@@ -214,8 +214,46 @@ def test_a_protected_file_that_isnt_there_protects_nothing_and_stops_nothing(ssh
     assert sshkeys.keys_check()
 
 
+@pytest.mark.parametrize("name", ["signer", "peer_signers"])
+def test_a_protected_file_og_cant_read_stops_og_naming_it_never_protects_nothing(ssh, keys, name):
+    put(ssh, keys, "deploy")
+    (ssh / name).chmod(0)
+    with pytest.raises(settings.Unreadable, match=name):
+        sshkeys.keys_check()
+
+
+@pytest.fixture(scope="module")
+def pem(tmp_path_factory):
+    """A key in the older PEM form with a passphrase: ssh-keygen names it only by its .pub."""
+    f = tmp_path_factory.mktemp("pem") / "pem"
+    subprocess.run(["ssh-keygen", "-q", "-t", "rsa", "-b", "2048", "-m", "PEM", "-N", "secret-pw", "-f", str(f)], check=True)
+    return f
+
+
+def test_a_locked_key_og_cant_tell_from_a_protected_one_is_refused_until_its_pub_is_there(ssh, pem, capfd):
+    shutil.copy(pem, ssh / "sandbox/id")
+    assert refused(capfd, f"{ssh}/sandbox/id is a locked private key og can't identify")
+    shutil.copy(f"{pem}.pub", ssh / "sandbox/id.pub")
+    assert sshkeys.keys_check()
+
+
+def test_with_nothing_protected_a_locked_key_passes(ssh, pem, monkeypatch):
+    shutil.copy(pem, ssh / "sandbox/id")
+    monkeypatch.setenv("OG_PROTECTED_KEYS", f"{ssh}/none")
+    assert sshkeys.keys_check()
+
+
+def test_a_protected_key_og_cant_identify_stops_og_asking_for_its_pub(ssh, keys, pem, monkeypatch):
+    put(ssh, keys, "deploy")
+    shutil.copy(pem, ssh / "mine")
+    monkeypatch.setenv("OG_PROTECTED_KEYS", f"{ssh}/mine")
+    with pytest.raises(settings.Unreadable, match=r"mine.*\.pub"):
+        sshkeys.keys_check()
+    shutil.copy(f"{pem}.pub", ssh / "mine.pub")
+    assert sshkeys.keys_check()
+
+
 def test_a_protected_path_that_isnt_a_full_path_stops_og_naming_it(ssh, monkeypatch):
-    from ogun.core import settings
     monkeypatch.setenv("OG_PROTECTED_KEYS", "signer")
     with pytest.raises(settings.Unreadable, match="protected_keys"):
         sshkeys.protected_keys()

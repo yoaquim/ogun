@@ -66,6 +66,9 @@ KEY_TYPE_RE = re.compile(r"(?:ssh-(?:ed25519|rsa|dss)|ecdsa-sha2-nistp(?:256|384
                          r"|sk-(?:ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com)(?:-cert-v01@openssh\.com)?")
 
 
+PRIVATE_KEY_RE = re.compile(rb"^-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----", re.M)
+
+
 def is_key_file(p: Path) -> bool:
     """A key, private or public, rather than a signers file (whose lines start with
     who is trusted): its first line that isn't blank or a comment starts like a key."""
@@ -161,13 +164,21 @@ def signer_fps(f: Path) -> set[str]:
 
 def protected_fps() -> dict[str, str]:
     """Each protected key's fingerprint, and how it's protected: as a key file, or by a
-    signers file trusting it."""
+    signers file trusting it. One og can't read or identify stops og: it would otherwise
+    protect nothing, without a word."""
     kept: dict[str, str] = {}
     for p in protected_keys():
         if not p.is_file():
             continue
+        try:
+            p.read_bytes()
+        except OSError as e:
+            raise settings.Unreadable(f"protected_keys: {log.path(p)} can't be read ({e.strerror or e})") from None
         if is_key_file(p):
-            for fp in fps(str(p)) | (fps(f"{p}.pub") if Path(f"{p}.pub").is_file() else set()):
+            mine = fps(str(p)) | (fps(f"{p}.pub") if Path(f"{p}.pub").is_file() else set())
+            if not mine:
+                raise settings.Unreadable(f"protected_keys: og can't identify the key in {log.path(p)} (is it locked?); put its .pub beside it")
+            for fp in mine:
                 kept.setdefault(fp, f"is the key in {p}")
         else:
             for fp in signer_fps(p):
@@ -177,8 +188,11 @@ def protected_fps() -> dict[str, str]:
 
 def barred(f: str, kept: dict[str, str]) -> str:
     """Why the file may not go into a sandbox: it's one of the protected keys (kept, from
-    protected_fps). "" when it may."""
-    return next((f"{kept[fp]}, which protected_keys keeps out of sandboxes ({fp})" for fp in sorted(fps(f)) if fp in kept), "")
+    protected_fps), or a private key that could be one. "" when it may."""
+    found = fps(f)
+    if kept and not found and PRIVATE_KEY_RE.search(Path(f).read_bytes()):
+        return "is a locked private key og can't identify, so it may be one protected_keys keeps out of sandboxes (its .pub beside it would tell)"
+    return next((f"{kept[fp]}, which protected_keys keeps out of sandboxes ({fp})" for fp in sorted(found) if fp in kept), "")
 
 
 def keys_check(cmd: str = "") -> bool:
