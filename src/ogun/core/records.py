@@ -123,6 +123,7 @@ def forget_token(name: str) -> tuple[str, str]:
     off halfway leaves them unknown, which attach settles, never the old owner's, which it
     would trust. What they were. Raises OSError."""
     with _held():
+        _fold(name)   # a note still there would bring the old owner back at the next fold
         was, r = token(name), _load(name) or {}
         if r.pop("token", None) is not None:
             _save(name, r)
@@ -139,6 +140,16 @@ def _notes_dir() -> Path:
 def notes(name: str) -> list[Path]:
     """The note files an earlier og kept a sandbox's token owner and item in."""
     return [f for f in (_notes_dir() / f"{name}.{kind}" for kind in _NOTES) if os.path.lexists(f)]
+
+
+def remove(name: str) -> list[Path]:
+    """A removed sandbox's record and notes deleted: the files that were there. After any
+    token change under way, which would write the record again. Raises OSError."""
+    with setting_token(), _held():
+        there = [f for f in (record_file(name), *notes(name)) if os.path.lexists(f)]
+        for f in there:
+            f.unlink(missing_ok=True)
+    return there
 
 
 def fold_notes() -> None:

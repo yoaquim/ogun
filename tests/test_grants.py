@@ -590,6 +590,16 @@ def test_a_grant_another_run_records_meanwhile_stays(world, monkeypatch):
     assert sorted(rec_envs()) == ["ORDERS_API_KEY", "TYPE_KEY"]
 
 
+def test_revoking_a_grant_leaves_the_one_that_replaced_it_meanwhile(world):
+    """Another attach already gave the variable from its new item."""
+    recorded(world, "", "personal/orders", ORDERS.replace("orders-staging-key", "orders-new-key"))
+    assert grants.facts("sb1", [], [("personal/orders", "ORDERS_API_KEY", "api.orders.example", ORDERS_SRC)])
+    assert rec_envs() == ["ORDERS_API_KEY"]
+    assert grants.facts("sb1", [], [("personal/orders", "ORDERS_API_KEY", "api.orders.example",
+                                     ORDERS_SRC.replace("orders-staging-key", "orders-new-key"))])
+    assert rec_envs() == []
+
+
 def test_an_attach_applies_only_the_approved_grants_its_record_doesnt_show_and_records_them(world, fakes):
     world.approve(ALL_TYPE, ORDERS)
     recorded(world, "", "personal/orders", ALL_TYPE)

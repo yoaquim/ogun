@@ -106,6 +106,15 @@ def test_a_removal_leaves_nothing_of_its_token_behind(home, sb, name):
     assert not records.record_file(name).exists() and list(notes.iterdir()) == []
 
 
+def test_a_record_that_cant_be_deleted_is_said_with_the_command(home, sb, capfd, monkeypatch):
+    def locked(_):
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(records, "remove", locked)
+    assert remove.rm_clean("run1", force=True)
+    err = capfd.readouterr().err
+    assert "couldn't delete run1's record" in err and "rm -f ~/.local/state/ogun/sandboxes/run1.json" in err
+
+
 def test_already_gone_no_check_its_box_cleaned_exit_0(og, sb):
     e, set_ = sb
     s = set_()

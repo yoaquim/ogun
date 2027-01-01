@@ -1,7 +1,6 @@
 """`og rm`, and --if-clean, which removes a sandbox only when nothing would be lost.
 The one removal path (rm_clean) is also what a failed create and an attach's --rm run."""
 
-import os
 import re
 import subprocess
 
@@ -17,10 +16,13 @@ def _record_rm(name: str) -> None:
     the sandbox is gone, nor does a note of an earlier og's not folded into it."""
     if not naming.name_chars(name):
         return
-    for f in (records.record_file(name), *records.notes(name)):
-        if os.path.lexists(f):
-            f.unlink(missing_ok=True)
+    try:
+        for f in records.remove(name):
             log.file("removed", f)
+    except OSError as e:
+        f = records.record_file(name)
+        log.warn(f"  {log.WARNING} couldn't delete {name}'s record ({e.strerror or e}) — by hand:", err=True,
+                 fix=log.cmd(f"rm -f {folders.sh_path(f)}"))
 
 
 def _names(listing: str) -> list[str]:

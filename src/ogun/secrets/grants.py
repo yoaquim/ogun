@@ -137,9 +137,11 @@ def apply_one(sb: str, g: str, every: str, listing: str, vault: str, kept: list[
     return False
 
 
-def _merged(have: list, applied: list[str], gone: set[tuple[str, str]]) -> list:
-    """The record's grants without the gone ones, each applied one in its entry's place or added."""
-    have = [h for h in have if not (isinstance(h, dict) and (h.get("scope"), h.get("env")) in gone)]
+def _merged(have: list, applied: list[str], gone: set[tuple[str, str, str, str]]) -> list:
+    """The record's grants without the gone ones, each applied one in its entry's place or
+    added. Gone is the whole grant, as _recorded gives it: one for the same variable from
+    another source is another grant, still live."""
+    have = [h for h in have if gone.isdisjoint(_recorded({"secrets": [h]}))]
     for g in (x.split("\t") for x in applied):
         if len(g) == 5:
             new = {"scope": g[0], "env": g[1], "hosts": g[2].split(","), "source": f"op://{approval.grants_vault()}/{g[3]}/{g[4]}"}
@@ -152,9 +154,9 @@ def _merged(have: list, applied: list[str], gone: set[tuple[str, str]]) -> list:
     return have
 
 
-def facts(name: str, applied: list[str], revoked: list[tuple[str, str]] = ()) -> bool:
+def facts(name: str, applied: list[str], revoked: list[tuple[str, str, str, str]] = ()) -> bool:
     """Grants actually applied, added to the sandbox's record (one for the same
-    scope and variable replaces its entry), and revoked ones (scope, env)
+    scope and variable replaces its entry), and revoked ones (as revoke gives them)
     dropped: each only as its 1Password source, never a value. Warned, never
     fatal, like the record itself."""
     if not naming.name_ok(name):
@@ -243,7 +245,7 @@ def stale(sb: str, ws: str) -> None:
     revoked = revoke(sb, gone, f"is no longer granted to {sb}")
     if not revoked:
         return
-    facts(sb, [], [(s, e) for s, e, _, _ in revoked])
+    facts(sb, [], revoked)
     egress_drop(sb, [], [h for _, _, hosts, _ in revoked for h in hosts.split(",")])
 
 

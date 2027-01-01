@@ -311,6 +311,45 @@ def test_a_token_set_but_not_recorded_leaves_its_owner_unknown_and_says_how_to_s
     assert "couldn't record" in err and "og tk --item github-pat-umbrella-desk" in err
 
 
+def test_a_note_left_behind_never_brings_the_old_owner_back(tk, monkeypatch):
+    """An earlier og's notes the disk had no room to fold, then a token it had none to record."""
+    for kind, v in (("owner", "acme"), ("item", "github-pat-acme-desk")):
+        (github.expiry_dir() / f"tk.{kind}").write_text(v + "\n")
+    save, room = files.write_json, [True]
+
+    def maybe(*a, **k):
+        if not room[0]:
+            raise OSError("disk full")
+        save(*a, **k)
+    run = github.sbx.run
+
+    def fills(*a, **k):
+        room[0] = a[:2] != ("secret", "set")
+        return run(*a, **k)
+    monkeypatch.setattr(files, "write_json", maybe)
+    monkeypatch.setattr(github.sbx, "run", fills)
+    assert not github.set_token("tk", "umbrella", "github-pat-umbrella-desk")
+    room[0] = True
+    records.fold_notes()
+    assert tk.rec() == "/"
+
+
+@pytest.mark.parametrize("code", [0, 1])
+def test_a_sandbox_removed_while_its_token_is_set_leaves_no_record(tk, monkeypatch, code):
+    tk.sbx(set_code=code)
+    tk.record("acme", "github-pat-acme-desk")
+    run, rm = github.sbx.run, threading.Thread(target=records.remove, args=("tk",))
+
+    def removed_meanwhile(*a, **k):
+        rm.start()
+        rm.join(0.5)
+        return run(*a, **k)
+    monkeypatch.setattr(github.sbx, "run", removed_meanwhile)
+    github.set_token("tk", "umbrella", "github-pat-umbrella-desk")
+    rm.join(10)
+    assert not records.record_file("tk").exists()
+
+
 def test_a_record_that_cant_be_saved_gets_no_token(tk, capfd, monkeypatch):
     tk.record("acme", "github-pat-acme-desk")
 
