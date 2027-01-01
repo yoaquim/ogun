@@ -184,7 +184,13 @@ def test_a_row_is_any_line_under_the_header_whatever_its_first_cell_starts_with(
     WITH_STATUS.replace("   TYPE   ", "   KIND   "),                       # a column og needs, renamed
     WITH_STATUS.replace("   active   ", "   ", 1),                           # a row with a cell fewer than the header
     "\n".join(WITHOUT_STATUS.splitlines()[1:]) + "\n",                      # rows under no header
-], ids=["a further resource of two cells", "a needed column gone", "a short row", "no header"])
+    WITHOUT_STATUS.replace("local  added  all", "       added  all"),            # the first row's first cell blank
+    WITHOUT_STATUS.replace("network", "filesystem", 1).replace("local  added  sandbox:cub", "       added  sandbox:cub"),   # …one under a rule og leaves out
+    f"{LS_HEAD}\n   stray.example.com\n" + "\n".join(WITHOUT_STATUS.splitlines()[1:]) + "\n",   # a further resource of no row
+    "ID  TYPE  DECISION  RESOURCES\n9ae9e078  network  deny  ads.example\n",   # no header og knows, rows no lowercase start gives away
+    "Error: the daemon is restarting\n",                                      # text that is no table
+], ids=["a further resource of two cells", "a needed column gone", "a short row", "no header", "a blank first cell",
+        "a blank first cell under a rule left out", "a further resource under no row", "an unknown header", "text, no table"])
 def test_a_table_og_cant_place_is_unread_never_an_empty_list(fakes, table):
     fakes.sbx.answer(["policy", "ls"], stdout=table)
     assert ruletable.read_rules() is None

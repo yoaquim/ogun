@@ -61,8 +61,9 @@ def read_rules() -> list[dict] | None:
     answer or its table can't be placed. A rule is a row; its further resources are
     indented lines under it. Each cell is found by its column's name in the header,
     so a column sbx adds or moves changes nothing; a header without one og reads, a
-    row of another width or rows under no header are a table og can't read, never
-    an empty list, which would read as no rule at all."""
+    row of another width, an indented line that is no single resource under a row,
+    or text under no header are a table og can't read, never an empty list, which
+    would read as no rule at all. Only no output is no rules."""
     p = sbx.run("policy", "ls", "--wide")
     if p.returncode != 0:
         return None
@@ -75,16 +76,22 @@ def read_rules() -> list[dict] | None:
             if any(name not in cells for name in _COLUMNS.values()):
                 return None
             at, width = {k: cells.index(name) for k, name in _COLUMNS.items()}, len(cells)
+        elif at is None or not line.strip():
+            continue
         # a row: any line under the header that isn't indented, whatever its first cell starts with
-        elif line.strip() and (line[:1].islower() or (at is not None and not line[:1].isspace())):
-            if at is None or len(cells) != width:
+        elif not line[:1].isspace():
+            if len(cells) != width:
                 return None
             r = {k: cells[i] for k, i in at.items()}
             out.append({**r, "res": [r["res"]]} if r["type"] in ("network", "http") else None)
-        elif out and out[-1] and line.strip() and line[:1] == " ":
-            if len(cells) != 1:
-                return None
+        # a further resource: one cell, under a row (a row whose first cell is blank is neither)
+        elif not out or len(cells) != 1:
+            return None
+        elif out[-1]:
             out[-1]["res"].append(cells[0])
+    # text with no header og knows is no table of no rules
+    if at is None and (p.stdout or "").strip():
+        return None
     return [r for r in out if r]
 
 
