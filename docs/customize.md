@@ -11,6 +11,7 @@ add yourself, and og runs or mounts what you name without knowing what's in it:
 | MCP servers | the registry's `mcp` | [MCP servers](#mcp-servers) |
 | a few apt packages | `apt_tools` | [Packages and tools](#packages-and-tools) |
 | heavier tools, ready at create | a template | [Packages and tools](#packages-and-tools) |
+| one config file, without its neighbours | the `files` folder | [Single files](#single-files) |
 | folders of yours, to read | `host_ro_mounts` | [Files and repos](#files-and-repos) |
 | other repos, beside this one | the registry's related repos | [Files and repos](#files-and-repos) |
 
@@ -83,6 +84,62 @@ Mount the files you want, not all of `~/.claude`: it holds your sessions and pro
 history. Copy `settings.json` into place rather than linking it: Claude Code writes to it,
 and the mount is read-only. `CLAUDE.md` can be a link to the mounted file, so an edit on the
 Mac reaches every sandbox at once.
+
+## Single files
+
+A mount shows a sandbox everything in the folder, files git ignores included. To give it one
+config file and nothing beside it, put the file in `files/` in og's config folder. og copies
+what's there into the sandbox's home and never mounts it. Where a file sits says where it goes:
+
+```text
+~/.config/ogun/files/
+  all/                      # every sandbox
+    .config/ripgrep/config  #   → ~/.config/ripgrep/config
+  repos/acme/cub/           # only the sandboxes of acme's cub
+    .npmrc                  #   → ~/.npmrc
+```
+
+- **Whose files.** `repos/<owner>/<repo>/` always names both, even for a repo the registry
+  lists by its name alone. A repo gets its own only from its place in a
+  [project folder](sandboxes.md), or the path its registry entry gives. At the same path, the
+  repo's own file wins over the one in `all/`.
+- **When.** At create, on every attach and with `--sync`, before the provision command, so that
+  can use them. Each copy replaces the file inside, whatever was changed there. A file you take
+  out of the folder stays in the sandboxes that have it. If a path changes from a file to a
+  folder, or back, the copy fails until you remove the old one in the sandbox.
+- **Links.** A link to something else in `files/` is copied as what it points to, and `files`
+  may itself be a link. A link that leads out of the folder, or to nothing, stops the copy.
+- **Keys.** So does a key [`protected_keys`](appendix/flags-and-env.md#settings) keeps out, and a locked private
+  key og can't tell from one: put it in a file of its own, with its `.pub` beside it. So does a
+  private key of a kind ssh can't read. This guards against mistakes and isn't a guarantee: og
+  doesn't recognise a key that's encoded again (in base64, say), or a locked one beside another
+  key's `.pub`.
+- **A stopped copy copies nothing**, and names the file. It stops a create before anything is
+  made, and a `--sync`; on a plain attach it warns and the session still starts.
+  But a file `protected_keys` names that og can't read or identify stops an attach too.
+
+Files keep their permissions; an empty folder isn't copied. With a
+login key in the [ssh keys folder](sandboxes.md#ssh-no-agent-keys-on-purpose), a `.ssh/config` is
+left out, since og writes that file itself. After a copy with `.config/git/config` or anything in
+`.ssh/`, ssh is set up again, so commit signing stays on. Git puts `~/.gitconfig` above both, so
+leave signing settings out of one you copy: they'd name a key the sandbox doesn't have. What og
+and [OpenAPPA](appa.md) keep in the home (`.config/sbx/`, `.config/appa/`, `.local/share/appa/`,
+`.local/bin/clappa`) is never copied either.
+
+Keep secrets out of here too: a sandbox's agent can read whatever is copied in. They go through
+`og pass` ([Secrets](secrets.md)).
+
+### Which profile a sandbox runs under
+
+og writes this Mac's profile name to `~/.config/sbx/og-profile` inside each sandbox, before the
+provision command runs, so one script can serve several Macs. With no profile there's no file:
+
+```bash
+# in provision.sh
+case "$(cat ~/.config/sbx/og-profile 2>/dev/null)" in
+  work) git config --global user.email me@work.example.com ;;
+esac
+```
 
 ## Skills
 

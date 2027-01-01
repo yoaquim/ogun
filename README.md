@@ -149,6 +149,7 @@ what's in it:
 | You want | Use |
 |---|---|
 | your `CLAUDE.md`, settings and hooks | a mounted setup folder and a `provision` script |
+| one config file, without its neighbours | the `files` folder, copied in, never mounted |
 | your skills, plugins, MCP servers | `skills_dir`, `marketplaces.json`, the registry's `mcp` |
 | packages and toolchains | `apt_tools`, or a template baked into an image |
 | folders and other repos, to read | `host_ro_mounts`, `og project add` |

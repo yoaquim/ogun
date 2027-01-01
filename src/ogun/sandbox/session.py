@@ -9,7 +9,7 @@ from ogun import mcp
 from ogun.core import boxes, config, log, paths, sbx, settings
 from ogun.exchange import folders, journals, scan
 from ogun.net import baseline, egress, pushrules
-from ogun.sandbox import appa, guide, remove, sandboxes
+from ogun.sandbox import appa, base, guide, homefiles, remove, sandboxes
 
 ATTACH_USAGE = "<name>"
 ATTACH_HELP = dict(
@@ -122,19 +122,23 @@ def journal(sb: str) -> bool:
 
 def upkeep(sb: str, ws: str, existed: bool) -> None:
     """What every attach refreshes before the session: the exchange folders, og's
-    guide for the agent, the provision command (what it sets up may have changed
-    since its create), the remotes a restart put back, its push rules and egress as the registry says now, the
+    guide for the agent, your files (homefiles), the provision command (what it sets up may
+    have changed since its create), ssh after copied files, the remotes a restart put back, its push rules and egress as the registry says now, the
     docker relay, og ship's script, the journal command, and, on a sandbox that was already there, its MCP logins. Each
-    is best effort: a failure warns, and the session still starts."""
+    is best effort: a failure warns, and the session still starts. But with files to copy, a
+    protected_keys file og can't read or identify stops og here too (settings.Unreadable)."""
     why = folders.dirs(sb)
     if why:
         log.warn(f"  {log.WARNING} {why}", err=True)
     scan.scan(quiet=True)
     guide.write(sb)
+    _, sent = homefiles.send(sb, ws)
     p = provision(sb)
     if p is not None and p.returncode:
         log.warn(f"  {log.WARNING} the provision command failed (provision), so the sandbox may be missing what it sets up; "
                  "to set it up again, run:", fix=log.cmd(f"og {sb} --sync"))
+    if homefiles.over_ssh(sent):   # not at every attach: it takes the keys away and puts them back, and another session may be using them
+        base.ssh_keys(sb)
     if ws:
         https_remotes(sb, ws, say=False)
         pushrules.push_rules(sb, ws, say=False, quiet=True)   # again: a remote added since gets its rule
