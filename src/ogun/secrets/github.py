@@ -10,7 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ogun.core import log, paths, sbx, settings
+from ogun.core import log, paths, records, sbx, settings
 
 
 def vault() -> str:
@@ -194,28 +194,12 @@ def attach_owner(ws: str, have: str) -> str:
     return org
 
 
-def records_dir() -> Path:
-    """Where og keeps each sandbox's token record and each owner's token expiry."""
-    return paths.state_dir() / "tokens"
-
-
-def _record(name: str, kind: str) -> Path:
-    return records_dir() / f"{name}.{kind}"
-
-
-def _recorded(name: str, kind: str) -> str:
-    try:
-        return _record(name, kind).read_text().strip()
-    except OSError:
-        return ""
-
-
 def token_owner(name: str) -> str:
-    return _recorded(name, "owner")
+    return records.token(name)[0]
 
 
 def token_item(name: str) -> str:
-    return _recorded(name, "item")
+    return records.token(name)[1]
 
 
 def has_token(name: str) -> bool:
@@ -228,6 +212,35 @@ def has_token(name: str) -> bool:
     return any(len(f) > 2 and f[1] == "service" and f[2] == "github" for f in (line.split() for line in p.stdout.splitlines()))
 
 
+def _hand_over(name: str, org: str, tok: str, it: str) -> bool:
+    """The token given to sbx for the sandbox, and its owner and item recorded: if the
+    profile is corrected later, the same owner resolves to a different item and the
+    token must be replaced (attach compares this record)."""
+    f, given = log.path(records.record_file(name)), False
+    try:
+        with records.setting_token():
+            was = records.forget_token(name)
+            # -f: replace an old token after rotation
+            p = sbx.run("secret", "set", "-f", "github", "--sandbox", name, "-t", tok, hide=tok, wait=f"giving {name} its token")
+            given = p.returncode == 0
+            if given:
+                records.record_token(name, org, it)
+            elif any(was):
+                records.record_token(name, *was)   # it still holds the one it had
+    except OSError as e:
+        why = e.strerror or e
+        if given:
+            log.err(f"og: {name} has {org}'s token now, but og couldn't record that in {f} ({why}); once that's fixed, set it again:",
+                    fix=log.cmd(f"og {name} --item {it}"))
+        else:
+            log.err(f"og: {name} didn't get {org}'s token: og couldn't save its record, {f} ({why})")
+        return False
+    if not given:
+        log.err(f"og: sbx couldn't set {name}'s GitHub token")
+        sbx.said(p, hide=tok)
+    return given
+
+
 def set_token(name: str, org: str, it: str = "") -> bool:
     """The owner's token from 1Password (unlocked from this terminal) into the
     sandbox's own github secret, and a record of which owner and item filled it:
@@ -236,6 +249,12 @@ def set_token(name: str, org: str, it: str = "") -> bool:
     cands = [it] if it else items(org)
     if not cands:
         log.err("og: no org given")
+        return False
+    f = records.record_file(name)
+    if records.unreadable(name):
+        # a token whose owner og can't note is one the next attach can't check
+        log.err(f"og: can't read {log.path(f)}, {name}'s record, so og couldn't note whose token it holds and set none; "
+                "mend that file or delete it, then try again")
         return False
     # an empty read (cancelled prompt, no terminal, no such item) must fail HERE
     # with its cause: passed on, sbx prompts "Enter secret:" and reads nothing
@@ -255,28 +274,22 @@ def set_token(name: str, org: str, it: str = "") -> bool:
         log.err(f"og: 1Password returned no token for '{cands[0]}' (the unlock cancelled, no terminal for the prompt, "
                 f"or no such item in vault '{vault()}'); to create it, run:", fix=log.cmd(f"og token {org}"))
         return False
-    # -f: replace an old token after rotation
-    p = sbx.run("secret", "set", "-f", "github", "--sandbox", name, "-t", tok, hide=tok, wait=f"giving {name} its token")
-    if p.returncode:
-        log.err(f"og: sbx couldn't set {name}'s GitHub token")
-        sbx.said(p, hide=tok)
+    if not _hand_over(name, org, tok, used):
         return False
-    # which owner this sandbox holds AND which item filled it: if the profile is
-    # corrected later, the same owner resolves to a different item and the
-    # token must be replaced (attach compares this record)
-    _record(name, "owner").parent.mkdir(parents=True, exist_ok=True)
-    _record(name, "owner").write_text(org + "\n")
-    _record(name, "item").write_text(used + "\n")
     record_expiry(org, tok)
     return True
 
 
 # ── when a token dies ──
 
+def expiry_dir() -> Path:
+    return paths.state_dir() / "tokens"
+
+
 def expiry_file(owner: str) -> Path:
     """Where the owner's token's expiry date is kept, for warnings(): og token
     writes it when it saves a new token, and record_expiry() whenever og reads one."""
-    return records_dir() / f"github-{owner}.expires"
+    return expiry_dir() / f"github-{owner}.expires"
 
 
 def record_expiry(owner: str, tok: str) -> None:
@@ -313,7 +326,7 @@ def warnings() -> None:
     which sbx hands every sandbox ahead of its own token, so each sandbox's
     token is the only one."""
     today = datetime.date.today()
-    found = {f.name: f for f in records_dir().glob("github-*.expires")}
+    found = {f.name: f for f in expiry_dir().glob("github-*.expires")}
     for _, f in sorted(found.items()):
         which = f.name[len("github-"):-len(".expires")]
         try:

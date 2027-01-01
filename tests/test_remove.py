@@ -13,7 +13,7 @@ import subprocess
 
 import pytest
 
-from ogun.core import paths
+from ogun.core import paths, records
 from ogun.exchange import folders
 from ogun.sandbox import remove
 
@@ -90,6 +90,29 @@ def test_a_sandbox_that_doesnt_answer_the_check_is_kept_never_guessed_clean(og, 
     box("run1")
     code, out, err = og("rm", "run1", "--if-clean")
     assert code == 3 and (out + err).startswith("kept: it did not answer") and rms(s) == [] and boxed(e, "run1")
+
+
+@pytest.mark.parametrize("name", ["run1", "r" * 70])
+def test_a_removal_leaves_nothing_of_its_token_behind(home, sb, name):
+    """A name past og's 61 too: plain sbx can make one, and og gives it a token."""
+    _, set_ = sb
+    set_().answer(["rm", name])
+    records.record_token(name, "acme", "i")
+    notes = home / ".local/state/ogun/tokens"
+    notes.mkdir()
+    for kind in ("owner", "item"):   # notes that couldn't be folded
+        (notes / f"{name}.{kind}").write_text("acme\n")
+    assert remove.rm_clean(name, known_gone=True)
+    assert not records.record_file(name).exists() and list(notes.iterdir()) == []
+
+
+def test_a_record_that_cant_be_deleted_is_said_with_the_command(home, sb, capfd, monkeypatch):
+    def locked(_):
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(records, "remove", locked)
+    assert remove.rm_clean("run1", force=True)
+    err = capfd.readouterr().err
+    assert "couldn't delete run1's record" in err and "rm -f ~/.local/state/ogun/sandboxes/run1.json" in err
 
 
 def test_already_gone_no_check_its_box_cleaned_exit_0(og, sb):

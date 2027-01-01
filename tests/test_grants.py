@@ -497,7 +497,14 @@ def test_no_grants_no_sbx_call_at_all(world, fakes):
 
 # ── giving: applied only where it can be recorded, taken back if recording fails ──
 
-def test_a_sandbox_with_no_create_record_gets_no_grant(world, fakes, capfd):
+@pytest.fixture(params=["none", "minimal"])
+def no_create_record(request, world):
+    """sb1 as plain sbx makes it: no record, or the one its token alone gave it."""
+    if request.param == "minimal":
+        records.record_token("sb1", "personal", "github-pat-personal-home")
+
+
+def test_a_sandbox_with_no_create_record_gets_no_grant(world, fakes, capfd, no_create_record):
     s = stub(fakes)
     assert not grants.give("sb1", [ORDERS])
     assert not set_customs(s.calls)
@@ -569,6 +576,30 @@ def test_more_grants_add_to_the_list_one_for_the_same_scope_and_variable_replace
 
 # ── catching up on attach: a create that stopped early, or a grant declared since ──
 
+def test_a_grant_another_run_records_meanwhile_stays(world, monkeypatch):
+    """Lost from the record, it would be live with nothing left to revoke it."""
+    recorded(world)
+    real = records.update
+
+    def other_first(*a, **k):
+        monkeypatch.setattr(records, "update", real)
+        assert grants.facts("sb1", [ALL_TYPE])
+        return real(*a, **k)
+    monkeypatch.setattr(records, "update", other_first)
+    assert grants.facts("sb1", [ORDERS])
+    assert sorted(rec_envs()) == ["ORDERS_API_KEY", "TYPE_KEY"]
+
+
+def test_revoking_a_grant_leaves_the_one_that_replaced_it_meanwhile(world):
+    """Another attach already gave the variable from its new item."""
+    recorded(world, "", "personal/orders", ORDERS.replace("orders-staging-key", "orders-new-key"))
+    assert grants.facts("sb1", [], [("personal/orders", "ORDERS_API_KEY", "api.orders.example", ORDERS_SRC)])
+    assert rec_envs() == ["ORDERS_API_KEY"]
+    assert grants.facts("sb1", [], [("personal/orders", "ORDERS_API_KEY", "api.orders.example",
+                                     ORDERS_SRC.replace("orders-staging-key", "orders-new-key"))])
+    assert rec_envs() == []
+
+
 def test_an_attach_applies_only_the_approved_grants_its_record_doesnt_show_and_records_them(world, fakes):
     world.approve(ALL_TYPE, ORDERS)
     recorded(world, "", "personal/orders", ALL_TYPE)
@@ -598,7 +629,7 @@ def test_an_attach_finding_the_grant_already_registered_records_it_and_registers
     assert rec_envs() == ["TYPE_KEY", "ORDERS_API_KEY"]
 
 
-def test_a_sandbox_with_no_create_record_is_left_alone_says_so_and_asks_nothing(world, fakes, terminal, capfd):
+def test_a_sandbox_with_no_create_record_is_left_alone_says_so_and_asks_nothing(world, fakes, terminal, capfd, no_create_record):
     s = stub(fakes)
     terminal("y")
     grants.catch_up("sb1", world.dir("personal/orders"))

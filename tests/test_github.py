@@ -3,10 +3,13 @@ registry entry, under that same owner, names another GitHub account; and the
 line you audit at create, saying where the owner came from."""
 
 import json
+import threading
 
 import pytest
 
 from conftest import use_profile
+from ogun.core import files, records
+from ogun.sandbox import facts
 from ogun.secrets import github
 
 
@@ -104,11 +107,11 @@ class Token:
                 o.answer(["read", "-n", f"op://Sandbox/{it}/credential"], stdout="" if it in missing else f"tok-{it}",
                          code=1 if it in missing else 0)
 
-    def record(self, owner, it, at=".local/state/ogun/tokens"):
-        (self.home / at).mkdir(parents=True, exist_ok=True)
-        for kind, v in (("owner", owner), ("item", it)):
-            f = self.home / at / f"tk.{kind}"
-            f.unlink(missing_ok=True) if v is None else f.write_text(v + "\n")
+    def record(self, owner, it):
+        """tk's record holding that owner and item, None for one it doesn't."""
+        d = self.home / ".local/state/ogun/sandboxes"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "tk.json").write_text(json.dumps({"sandbox": "tk", "token": {k: v for k, v in (("owner", owner), ("item", it)) if v}}))
 
     def rec(self):
         return f"{github.token_owner('tk')}/{github.token_item('tk')}"
@@ -129,7 +132,7 @@ def tk(home, registry, fakes, monkeypatch):
     registry({"quill": {"owner": "acme", "github": "quill-labs"}})
     for d in ("Projects/acme/app", "Projects/acme/quill", "flat/app"):
         (home / d).mkdir(parents=True)
-    github.records_dir().mkdir(parents=True)
+    github.expiry_dir().mkdir(parents=True)
     return Token(home, fakes)
 
 
@@ -263,14 +266,129 @@ def test_an_item_given_by_the_menu_or_item_is_the_only_one_read(tk):
     assert tk.rec() == "acme/github-pat-acme-work"
 
 
-# ── where its records live: og's state folder ──
+# ── where its owner and item are kept: the sandbox's record ──
 
-def test_a_sandboxs_token_records_go_in_ogs_state_folder(tk, monkeypatch):
-    monkeypatch.setenv("XDG_STATE_HOME", str(tk.home / "xstate"))
-    tk.sbx(none=True)
+def state_files(tk) -> list[str]:
+    at = tk.home / ".local/state/ogun"
+    return sorted(str(f.relative_to(at)) for f in at.rglob("*") if f.is_file() and f.suffix != ".lock")
+
+
+def test_a_tokens_owner_and_item_go_in_the_sandboxs_record_and_no_note_is_written(tk):
+    assert facts.record("tk", "session", ws(tk.home), None, "name: tk\n", ["a.example"])
     assert github.set_token("tk", "acme", "github-pat-acme-work")
-    got = {f.name: f.read_text() for f in (tk.home / "xstate/ogun/tokens").iterdir()}
-    assert got == {"tk.owner": "acme\n", "tk.item": "github-pat-acme-work\n", "github-acme.expires": "2027-01-15\n"}
+    rec = records.read_record("tk")
+    assert rec["token"] == {"owner": "acme", "item": "github-pat-acme-work"} and rec["egress"] == ["a.example"]
+    assert state_files(tk) == ["sandboxes/tk.json", "tokens/github-acme.expires"]
+
+
+def test_a_sandbox_with_no_record_gets_a_minimal_one_that_is_no_create_record(tk):
+    assert github.set_token("tk", "acme", "github-pat-acme-work")
+    assert tk.rec() == "acme/github-pat-acme-work" and records.record_file("tk").is_file()
+    assert records.read_record("tk") is None and not records.has_create_record("tk")
+
+
+def test_a_record_og_cant_read_is_kept_and_no_token_set_that_it_couldnt_note(tk, capfd):
+    tk.record("acme", "github-pat-acme-desk")
+    records.record_file("tk").write_text("{broken")
+    assert not github.set_token("tk", "acme")
+    assert tk.sets() == [] and tk.reads() == [] and records.record_file("tk").read_text() == "{broken"
+    assert "can't read ~/.local/state/ogun/sandboxes/tk.json" in capfd.readouterr().err
+
+
+def test_a_token_set_but_not_recorded_leaves_its_owner_unknown_and_says_how_to_set_it_again(tk, capfd, monkeypatch):
+    tk.record("acme", "github-pat-acme-desk")
+    save, n = files.write_json, []
+
+    def full(*a, **k):
+        n.append(1)
+        if len(n) > 1:   # the disk fills once sbx has the token
+            raise OSError("disk full")
+        save(*a, **k)
+    monkeypatch.setattr(files, "write_json", full)
+    assert not github.set_token("tk", "umbrella", "github-pat-umbrella-desk")
+    assert tk.set_to("github-pat-umbrella-desk") and tk.rec() == "/"   # never acme's, which attach would trust
+    err = capfd.readouterr().err
+    assert "couldn't record" in err and "og tk --item github-pat-umbrella-desk" in err
+
+
+def test_a_note_left_behind_never_brings_the_old_owner_back(tk, monkeypatch):
+    """An earlier og's notes the disk had no room to fold, then a token it had none to record."""
+    for kind, v in (("owner", "acme"), ("item", "github-pat-acme-desk")):
+        (github.expiry_dir() / f"tk.{kind}").write_text(v + "\n")
+    save, room = files.write_json, [True]
+
+    def maybe(*a, **k):
+        if not room[0]:
+            raise OSError("disk full")
+        save(*a, **k)
+    run = github.sbx.run
+
+    def fills(*a, **k):
+        room[0] = a[:2] != ("secret", "set")
+        return run(*a, **k)
+    monkeypatch.setattr(files, "write_json", maybe)
+    monkeypatch.setattr(github.sbx, "run", fills)
+    assert not github.set_token("tk", "umbrella", "github-pat-umbrella-desk")
+    room[0] = True
+    records.fold_notes()
+    assert tk.rec() == "/"
+
+
+@pytest.mark.parametrize("code", [0, 1])
+def test_a_sandbox_removed_while_its_token_is_set_leaves_no_record(tk, monkeypatch, code):
+    tk.sbx(set_code=code)
+    tk.record("acme", "github-pat-acme-desk")
+    run, rm = github.sbx.run, threading.Thread(target=records.remove, args=("tk",))
+
+    def removed_meanwhile(*a, **k):
+        rm.start()
+        rm.join(0.5)
+        return run(*a, **k)
+    monkeypatch.setattr(github.sbx, "run", removed_meanwhile)
+    github.set_token("tk", "umbrella", "github-pat-umbrella-desk")
+    rm.join(10)
+    assert not records.record_file("tk").exists()
+
+
+def test_a_record_that_cant_be_saved_gets_no_token(tk, capfd, monkeypatch):
+    tk.record("acme", "github-pat-acme-desk")
+
+    def full(*_, **__):
+        raise OSError("disk full")
+    monkeypatch.setattr(files, "write_json", full)
+    assert not github.set_token("tk", "umbrella", "github-pat-umbrella-desk")
+    assert tk.sets() == [] and tk.rec() == "acme/github-pat-acme-desk"
+    assert "disk full" in capfd.readouterr().err
+
+
+def test_a_set_sbx_refuses_keeps_the_owner_it_had_a_cut_off_one_is_unknown(tk, monkeypatch):
+    tk.sbx(set_code=1)
+    tk.record("acme", "github-pat-acme-desk")
+    assert not github.set_token("tk", "umbrella", "github-pat-umbrella-desk")
+    assert tk.rec() == "acme/github-pat-acme-desk"
+
+    def ctrl_c(*_, **__):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(github.sbx, "run", ctrl_c)
+    with pytest.raises(KeyboardInterrupt):
+        github.set_token("tk", "umbrella", "github-pat-umbrella-desk")
+    assert tk.rec() == "/"
+
+
+def test_two_runs_setting_one_sandboxs_token_leave_the_record_naming_the_last(tk, monkeypatch):
+    run, other = github.sbx.run, []
+
+    def while_setting(*a, **k):
+        p = run(*a, **k)
+        if a[:2] == ("secret", "set") and not other:
+            other.append(threading.Thread(target=github.set_token, args=("tk", "umbrella", "github-pat-umbrella-desk")))
+            other[0].start()
+            other[0].join(0.5)   # all the time it would need, were it let in
+        return p
+    monkeypatch.setattr(github.sbx, "run", while_setting)
+    assert github.set_token("tk", "acme", "github-pat-acme-desk")
+    other[0].join(10)
+    assert tk.sets()[-1][-1] == "tok-github-pat-umbrella-desk" and tk.rec() == "umbrella/github-pat-umbrella-desk"
 
 
 # ── when a token dies: GitHub's own date, whenever og reads the token ──

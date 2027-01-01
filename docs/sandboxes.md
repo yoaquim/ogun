@@ -168,7 +168,7 @@ files and read-only mounts. Past it, sbx asks its own y/N, and refuses a sandbox
 in use, such as an open ssh or attached session. `--force` skips all of it, sbx's y/N and
 in-use check included. `--if-clean` removes only when nothing would be lost (no unpushed or uncommitted work,
 no Claude session mid-turn or waiting on you, no open terminal), and otherwise keeps it and
-says why. Removing deletes the create record, and its folder in the exchange unless `out/` still holds
+says why. Removing deletes the sandbox's record, and its folder in the exchange unless `out/` still holds
 files you haven't taken.
 
 ## SSH: no agent, keys on purpose

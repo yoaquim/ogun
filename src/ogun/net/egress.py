@@ -5,7 +5,7 @@ import os
 import sys
 from pathlib import Path
 
-from ogun.core import boxes, files, log, paths, records, registry, sbx
+from ogun.core import boxes, log, paths, records, registry, sbx
 from ogun.net import ruletable
 
 
@@ -43,6 +43,17 @@ def _approved(g: dict) -> bool:
     return yes
 
 
+def _record(sb: str, left: list[str], new: list[dict]) -> None:
+    """The hosts that left taken off the sandbox's record and the new ones put on, any other
+    kept: another run may have added it. Raises OSError."""
+    def change(r: dict) -> dict:
+        have = {e["host"]: e for e in r.get("registry_egress") or [] if isinstance(e, dict) and isinstance(e.get("host"), str)}
+        have = {h: e for h, e in have.items() if h not in left}
+        have |= {g["host"]: {k: g[k] for k in ("host", "write", "for", "scope")} for g in new}
+        return {"registry_egress": sorted(have.values(), key=lambda e: e["host"])}
+    records.update(sb, change)
+
+
 def egress_sync(sb: str, d: str, say: bool = True, cmd: str = "") -> bool:
     """This sandbox's rules brought in line with its repo's registry `egress`:
     each new host allowed (reading only unless the grant writes and this Mac
@@ -67,28 +78,20 @@ def egress_sync(sb: str, d: str, say: bool = True, cmd: str = "") -> bool:
     # access changed either way: its rule is replaced, never kept beside the new one
     gone = [h for h, e in have.items() if h not in want or bool(e.get("write")) != want[h]["write"]]
     left, good = remove_gone(sb, cmd, gone, want, keep) if gone else ([], True)
-    for h in left:
-        del have[h]
-    new = [h for h in want if h not in have]
+    new = [h for h in want if h not in have or h in left]
     if new:
         # recorded before they're allowed: a rule the record doesn't show is one no
         # later sync could ever remove. A save that fails allows nothing
-        for h in new:
-            g = want[h]
-            have[h] = {"host": h, "write": g["write"], "for": g["for"], "scope": g["scope"]}
-        rec["registry_egress"] = sorted(have.values(), key=lambda e: e["host"])
         try:
-            files.write_json(f, rec, private=True)
+            _record(sb, left, [want[h] for h in new])
         except OSError:
             log.warn(f"  {log.WARNING} couldn't save {sb}'s record in {log.path(f.parent)}, so nothing new was allowed — try again:", err=True,
                      fix=log.cmd("og policy"))
             return False
-    for h in allow_new(sb, new, want, say):
-        good = False
-        del have[h]
-    rec["registry_egress"] = sorted(have.values(), key=lambda e: e["host"])
+    refused = allow_new(sb, new, want, say)
+    good = good and not refused
     try:
-        files.write_json(f, rec, private=True)
+        _record(sb, [*left, *refused], [want[h] for h in new if h not in refused])
     except OSError:
         # the record then errs closed: a host removed above is still on it (the next
         # sync drops it, finding no rule), and one whose allow failed shows as allowed

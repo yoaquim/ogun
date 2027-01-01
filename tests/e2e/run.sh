@@ -222,7 +222,8 @@ create() { (cd "$REPO" && og_ --no-attach </dev/null) && [[ "$(listed)" == runni
 has_token() {
   sbx secret ls --sandbox "$NAME" 2>/dev/null \
     | awk -v n="$NAME" '$1 == n && $2 == "service" && $3 == "github" { f = 1 } END { exit !f }' || return 1
-  [[ "$(cat "$XDG_STATE_HOME/ogun/tokens/$NAME.owner" 2>/dev/null)" == "$OWNER" ]]
+  [[ "$("$PY" -I -c 'import json, sys
+print(json.load(open(sys.argv[1]))["token"]["owner"])' "$XDG_STATE_HOME/ogun/sandboxes/$NAME.json" 2>/dev/null)" == "$OWNER" ]]
 }
 
 # "<http code> <CONNECT code>" as curl reads it from inside; refused is the proxy's 403

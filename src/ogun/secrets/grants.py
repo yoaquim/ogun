@@ -13,9 +13,7 @@ A grant travels as one line, scope TAB env TAB hosts TAB item TAB field, as the
 reader prints it; an approval is that line and its vault. It decides who gets
 a secret, so a change here deserves a secrets review."""
 
-from pathlib import Path
-
-from ogun.core import files, log, naming, paths, records, sbx
+from ogun.core import log, naming, paths, records, sbx
 from ogun.secrets import approval, sandboxenv
 
 
@@ -30,7 +28,6 @@ def egress_drop(sb: str, also: list[str], hosts: list[str]) -> None:
     registry's egress) or the caller still needs (also: a grant applied in the
     same batch, not recorded yet). og can't tell a hand-made `og allow` for a
     host from a grant's, so each removal is said, with how to restore it."""
-    rec = records.record_file(sb)
     r = records.read_record(sb)
     # a registry grant keeps the whole host only if it writes: one that reads only
     # must not inherit the secret's every-method allow
@@ -48,8 +45,8 @@ def egress_drop(sb: str, also: list[str], hosts: list[str]) -> None:
             r = records.read_record(sb)
             if any(isinstance(e, dict) and e.get("host") == h for e in _list(r, "registry_egress")):
                 try:
-                    r["registry_egress"] = [e for e in r["registry_egress"] if not (isinstance(e, dict) and e.get("host") == h)]
-                    files.write_json(rec, r, private=True)
+                    records.update(sb, lambda r, h=h: {"registry_egress": [
+                        e for e in _list(r, "registry_egress") if not (isinstance(e, dict) and e.get("host") == h)]})
                 except OSError:
                     log.warn(f"  {log.WARNING} {h}: reading it may not come back by itself; allow it again:", err=True,
                              fix=log.cmd(f"og allow {sb} {h} --read-only"))
@@ -140,32 +137,32 @@ def apply_one(sb: str, g: str, every: str, listing: str, vault: str, kept: list[
     return False
 
 
-def facts(name: str, applied: list[str], revoked: list[tuple[str, str]] = ()) -> bool:
+def _merged(have: list, applied: list[str], gone: set[tuple[str, str, str, str]]) -> list:
+    """The record's grants without the gone ones, each applied one in its entry's place or
+    added. Gone is the whole grant, as _recorded gives it: one for the same variable from
+    another source is another grant, still live."""
+    have = [h for h in have if gone.isdisjoint(_recorded({"secrets": [h]}))]
+    for g in (x.split("\t") for x in applied):
+        if len(g) == 5:
+            new = {"scope": g[0], "env": g[1], "hosts": g[2].split(","), "source": f"op://{approval.grants_vault()}/{g[3]}/{g[4]}"}
+            key = (new["scope"], new["env"])
+            at = [i for i, h in enumerate(have) if isinstance(h, dict) and (h.get("scope"), h.get("env")) == key]
+            if at:
+                have[at[0]] = new
+            else:
+                have.append(new)
+    return have
+
+
+def facts(name: str, applied: list[str], revoked: list[tuple[str, str, str, str]] = ()) -> bool:
     """Grants actually applied, added to the sandbox's record (one for the same
-    scope and variable replaces its entry), and revoked ones (scope, env)
+    scope and variable replaces its entry), and revoked ones (as revoke gives them)
     dropped: each only as its 1Password source, never a value. Warned, never
     fatal, like the record itself."""
     if not naming.name_ok(name):
         return False
     try:
-        rec = records.record_file(name)
-        r = records.read_record(name)
-        if r is None:
-            raise ValueError("no readable record")
-        have = r.get("secrets") if isinstance(r.get("secrets"), list) else []
-        gone = set(revoked)
-        have = [h for h in have if not (isinstance(h, dict) and (h.get("scope"), h.get("env")) in gone)]
-        for g in (x.split("\t") for x in applied):
-            if len(g) == 5:
-                new = {"scope": g[0], "env": g[1], "hosts": g[2].split(","), "source": f"op://{approval.grants_vault()}/{g[3]}/{g[4]}"}
-                key = (new["scope"], new["env"])
-                at = [i for i, h in enumerate(have) if isinstance(h, dict) and (h.get("scope"), h.get("env")) == key]
-                if at:
-                    have[at[0]] = new
-                else:
-                    have.append(new)
-        r["secrets"] = have
-        files.write_json(rec, r, private=True)
+        records.update(name, lambda r: {"secrets": _merged(_list(r, "secrets"), applied, set(revoked))})
     except (OSError, ValueError, AttributeError, TypeError):
         log.warn(f"  {log.WARNING} could not record this sandbox's secret grants", err=True)
         return False
@@ -194,15 +191,15 @@ def catch_up(sb: str, ws: str) -> None:
     nothing is known, so nothing is applied."""
     if not ws or not naming.name_ok(sb):
         return
-    rec, vault = records.record_file(sb), approval.grants_vault()
+    vault = approval.grants_vault()
     # first: with no record nothing is known, so nothing is asked about either
-    if not rec.is_file():
+    if not records.has_create_record(sb):
         if approval.grants(ws, quiet=True):
             log.warn(f"  {log.WARNING} {sb} has no create record, so its secret grants can't be checked — "
                      "recreate it, or og pass by hand", err=True)
         return
     # a grant the record holds that the registry no longer gives: still live in the proxy, so revoke it
-    stale(sb, ws, rec)
+    stale(sb, ws)
     want = approval.approved(ws)
     if not want:
         return
@@ -225,7 +222,7 @@ def catch_up(sb: str, ws: str) -> None:
         log.warn(f"  {log.WARNING} not every secret grant was applied (above)", err=True)
 
 
-def stale(sb: str, ws: str, rec: Path) -> None:
+def stale(sb: str, ws: str) -> None:
     """Each grant the record shows that the registry no longer gives this
     workspace (removed, narrowed, moved to another owner, its source changed) is
     revoked, leaves the record, and its egress goes, unless a kept grant or the
@@ -248,7 +245,7 @@ def stale(sb: str, ws: str, rec: Path) -> None:
     revoked = revoke(sb, gone, f"is no longer granted to {sb}")
     if not revoked:
         return
-    facts(sb, [], [(s, e) for s, e, _, _ in revoked])
+    facts(sb, [], revoked)
     egress_drop(sb, [], [h for _, _, hosts, _ in revoked for h in hosts.split(",")])
 
 
@@ -306,7 +303,7 @@ def give(sb: str, want: list[str]) -> bool:
     can't take the grants just applied: they are taken back."""
     if not want:
         return True
-    if not records.record_file(sb).is_file():
+    if not records.has_create_record(sb):
         log.warn(f"  {log.WARNING} {sb} has no create record, so its secret grants weren't applied "
                  "(they couldn't be tracked) — recreate it, or og pass by hand", err=True)
         return False

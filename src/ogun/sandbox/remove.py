@@ -12,12 +12,17 @@ PROBE = paths.SCRIPTS / "unsafe-probe.sh"
 
 
 def _record_rm(name: str) -> None:
-    """The create's record (template, mounts): it describes nothing once the
-    sandbox is gone."""
-    f = records.record_file(name)
-    if naming.name_chars(name) and len(name) <= 61 and f.exists():
-        f.unlink(missing_ok=True)
-        log.file("removed", f)
+    """Its record (template, mounts, whose token it held) describes nothing once
+    the sandbox is gone, nor does a note of an earlier og's not folded into it."""
+    if not naming.name_chars(name):
+        return
+    try:
+        for f in records.remove(name):
+            log.file("removed", f)
+    except OSError as e:
+        f = records.record_file(name)
+        log.warn(f"  {log.WARNING} couldn't delete {name}'s record ({e.strerror or e}) — by hand:", err=True,
+                 fix=log.cmd(f"rm -f {folders.sh_path(f)}"))
 
 
 def _names(listing: str) -> list[str]:

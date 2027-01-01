@@ -38,6 +38,11 @@ One fine-grained token per resource owner, rotated every 60 days by default.
 | **One per sandbox** | set at create, scoped to that sandbox, and set on attach if missing. The proxy stamps it over any other GitHub credential, so a sandbox can never hold a second GitHub identity. Cross-org work goes through the host: `git fetch sandbox-<name>`, then push yourself |
 | **Never global** | a global `github` secret is injected ahead of every sandbox's own, which silently switches identities. `ogun` warns if one appears; remove it with `sbx secret rm github` |
 
+og keeps which owner's token a sandbox holds, and the 1Password item it came from, in that
+sandbox's record (`~/.local/state/ogun/sandboxes/<name>.json`, never the token itself). Each attach checks it,
+and `ogun rm` deletes it. A sandbox made with plain `sbx` gets a minimal record when `ogun` gives it a token;
+it still counts as having no create record, so it gets no secret grants and none of the registry's domains.
+
 The choice never comes from a file inside the worked-on repo. If it did, anyone who could
 push to that repo could hand its sandbox a different token.
 

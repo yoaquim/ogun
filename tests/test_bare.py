@@ -7,6 +7,7 @@ import subprocess
 import pytest
 
 from conftest import use_profile
+from ogun.core import records
 from ogun.secrets import bare
 
 
@@ -115,9 +116,7 @@ def test_a_default_name_whose_sandbox_is_another_folders_is_refused_before_any_t
 
 def test_named_on_purpose_it_attaches_from_anywhere(bare_og):
     run, app, _, home = bare_og
-    (home / ".local/state/ogun/tokens").mkdir(parents=True, exist_ok=True)
-    (home / ".local/state/ogun/tokens/app.owner").write_text("personal\n")   # as its create left it: that folder names no owner
-    (home / ".local/state/ogun/tokens/app.item").write_text("github-pat-personal-desk\n")
+    records.record_token("app", "personal", "github-pat-personal-desk")   # as its create left it: that folder names no owner
     code, out, _ = run(app, "app", "--no-attach", listed=f"app  claude  running  {home / 'other/app'}")
     assert code == 0 and "'app' exists — attaching" in out and "'app' is ready" in out
 
