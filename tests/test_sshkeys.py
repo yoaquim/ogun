@@ -222,6 +222,20 @@ def test_a_protected_file_og_cant_read_stops_og_naming_it_never_protects_nothing
         sshkeys.keys_check()
 
 
+def test_a_protected_file_in_a_folder_og_may_not_look_in_stops_og_too(ssh, keys, monkeypatch):
+    put(ssh, keys, "deploy")
+    shut = ssh / "shut"
+    shut.mkdir()
+    shutil.copy(keys / "signer", shut / "mine")
+    monkeypatch.setenv("OG_PROTECTED_KEYS", f"{shut}/mine")
+    shut.chmod(0)
+    try:
+        with pytest.raises(settings.Unreadable, match="mine"):
+            sshkeys.keys_check()
+    finally:
+        shut.chmod(0o755)
+
+
 @pytest.fixture(scope="module")
 def pem(tmp_path_factory):
     """A key in the older PEM form with a passphrase: ssh-keygen names it only by its .pub."""

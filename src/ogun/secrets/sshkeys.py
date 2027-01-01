@@ -101,6 +101,24 @@ def protected_keys() -> list[Path]:
     return out
 
 
+def protected_files() -> list[Path]:
+    """The protected_keys that are there. One og may not look for stops og: it isn't absent."""
+    out = []
+    for p in protected_keys():
+        try:
+            p.stat()
+        except FileNotFoundError:
+            continue
+        except OSError as e:
+            raise _unread(p, e) from None
+        out.append(p)
+    return out
+
+
+def _unread(p: Path, e: OSError) -> settings.Unreadable:
+    return settings.Unreadable(f"protected_keys: {log.path(p)} can't be read ({e.strerror or e})")
+
+
 def keys_dir(quiet: bool = False) -> str:
     """The folder when it's a real directory; a symlinked one is never mounted."""
     d = ssh_dir() / "sandbox"
@@ -219,13 +237,11 @@ def protected_fps() -> dict[str, str]:
     signers file trusting it. One og can't read or identify stops og: it would otherwise
     protect nothing, without a word."""
     kept: dict[str, str] = {}
-    for p in protected_keys():
-        if not p.is_file():
-            continue
+    for p in protected_files():
         try:
             data = p.read_bytes()
         except OSError as e:
-            raise settings.Unreadable(f"protected_keys: {log.path(p)} can't be read ({e.strerror or e})") from None
+            raise _unread(p, e) from None
         if is_key_file(p) or PRIVATE_KEY_RE.search(data):
             mine, known = all_fps(str(p))
             if not mine or not known:

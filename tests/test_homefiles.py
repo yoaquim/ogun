@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from conftest import use_profile
-from ogun.core import config, paths, records
+from ogun.core import config, paths, records, settings
 from ogun.sandbox import base, create, homefiles, session
 from ogun.secrets import sshkeys
 
@@ -352,6 +352,38 @@ def test_a_locked_key_ssh_keygen_cant_name_stops_it_until_its_pub_is_beside_it(b
     assert ".pub" in refused(box, cub, capfd, "files/all/.key")
     shutil.copy(home / "ssh/locked.pub", put("all/.key.pub"))
     assert homefiles.copy("box", cub) and set(sent(box)) == {".key", ".key.pub"}
+
+
+def test_a_protected_key_og_may_not_look_for_stops_it(box, cub, home, put, monkeypatch):
+    put("all/.fine")
+    shut = home / "shut"
+    shut.mkdir(mode=0)
+    monkeypatch.setenv("OG_PROTECTED_KEYS", str(shut / "mine"))
+    try:
+        with pytest.raises(settings.Unreadable, match="mine"):
+            homefiles.copy("box", cub)
+    finally:
+        shut.chmod(0o755)
+    assert not copies(box)
+
+
+def test_what_openappa_keeps_in_the_home_stays_out_said_once(box, cub, put, capfd):
+    # og's rules are in its policy, and its hooks are put back from a file of its own
+    for f in (".config/appa/appa.toml", ".local/share/appa/ogun-hooks.json", ".config/ogun/appa"):
+        put(f"all/{f}")
+    put("repos/acme/cub/.config/appa/more.toml")
+    for f in (".config/ogun/appa-statusline", ".config/appalling", ".claude/settings.json"):
+        put(f"all/{f}")
+    assert homefiles.copy("box", cub) and homefiles.copy("box", cub)
+    assert set(sent(box)) == {".config/ogun/appa-statusline", ".config/appalling", ".claude/settings.json"}
+    out = said(capfd)
+    assert out.count("files/all/.config/appa/appa.toml isn't copied") == 1 and "OpenAPPA" in out
+
+
+@pytest.mark.parametrize("at", [".config/appa", ".local/share/appa"])
+def test_nor_a_file_where_openappa_has_a_folder(box, cub, put, at):
+    put(f"all/{at}")
+    assert homefiles.copy("box", cub) and sent(box) == {}
 
 
 def test_without_ssh_keygen_nothing_is_copied_past_a_protected_key(box, cub, home, put, capfd, monkeypatch):

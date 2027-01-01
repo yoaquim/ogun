@@ -380,6 +380,23 @@ def test_a_docker_config_replaced_while_the_relay_runs_gets_its_proxy_back(docke
 
 
 @linux
+def test_a_read_only_docker_config_still_gets_its_proxy_one_that_cant_be_written_fails(docker, tmp_path):
+    run, _ = docker
+    h, _ = run()
+    cfg = h / ".docker/config.json"
+    cfg.write_text("{}")
+    cfg.chmod(0o400)
+    _, p = run(home=h)
+    assert p.returncode == 0 and "proxies" in json.loads(cfg.read_text())
+    cfg.write_text("{}")
+    cfg.chmod(0o400)
+    (tmp_path / "bin/chmod").write_text("#!/bin/sh\nexit 1\n")   # as on a file someone else owns
+    (tmp_path / "bin/chmod").chmod(0o755)
+    _, p = run(home=h)
+    assert p.returncode == 1 and "config.json" in p.stderr
+
+
+@linux
 def test_a_stopped_relay_is_started_again(docker):
     run, _ = docker
     h, _ = run()

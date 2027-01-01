@@ -24,6 +24,9 @@ SCRIPT = "copy-files.sh"
 ALL, REPOS = "all", "repos"
 SSH_CONFIG = ".ssh/config"
 SSH, GIT_CONFIG = ".ssh/", ".config/git/config"   # where sandbox-ssh.sh writes, under the home
+# what OpenAPPA keeps in the home: its policy, with og's rules in it, its program and saved hooks,
+# and og's mark that it's on
+APPA = (".config/appa", ".local/share/appa", ".config/ogun/appa")
 JUNK = ".DS_Store"   # Finder leaves one in any folder it opens
 BESIDE = (ALL, REPOS, JUNK, ".git", ".gitignore", "README.md")   # what the folder's top may hold
 
@@ -133,7 +136,7 @@ def _misplaced(f: Path, own: Path | None) -> None:
 
 def _unprotected(files: Found) -> None:
     """Refused when one of them is a key protected_keys keeps out of sandboxes."""
-    if not files or not any(p.is_file() for p in sshkeys.protected_keys()):
+    if not files or not sshkeys.protected_files():
         return
     if shutil.which("ssh-keygen") is None:
         raise Refused("ssh-keygen isn't installed, so your files can't be checked for protected keys")
@@ -187,6 +190,17 @@ def _workspace(ws: str, sb: str) -> str:
     return "" if glob.glob(glob.escape(ws) + " *") else ws
 
 
+def _not_appas(files: Found) -> Found:
+    """The files without any that would replace what OpenAPPA keeps in the home, each said."""
+    out = {}
+    for rel, got in files.items():
+        if any(rel == a or rel.startswith(a + "/") for a in APPA):
+            config.once(f"files {rel}", f"{_name(got[0])} isn't copied: OpenAPPA and og write what's there, and a copy would undo it")
+        else:
+            out[rel] = got
+    return out
+
+
 def plan(ws: str, sb: str = "") -> dict[str, File]:
     """What goes into the home of sandbox sb (none: one not made yet), whose workspace is ws, by
     its path there; {} with no files folder. Raises Refused, and then none of it may go."""
@@ -213,6 +227,7 @@ def plan(ws: str, sb: str = "") -> dict[str, File]:
         # og's ssh setup would set it aside and write its own, one more copy at every attach
         named, _ = files.pop(SSH_CONFIG)
         config.once(f"files {SSH_CONFIG}", f"{_name(named)} isn't copied: og writes that file itself, for the keys in {_name(sshkeys.keys_dir())}")
+    files = _not_appas(files)
     _unprotected(files)
     return {rel: file for rel, (_, file) in files.items()}
 

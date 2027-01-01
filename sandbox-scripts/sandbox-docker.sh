@@ -88,7 +88,11 @@ cfg="$docker_dir/config.json"
 t=$(jq --arg p "http://$gw:$port" \
     '.proxies.default = ((.proxies.default // {}) + {httpsProxy: $p, noProxy: "localhost,127.0.0.1,::1"})' "$cfg") \
     || { echo "sandbox-docker: $cfg is not JSON" >&2; exit 1; }
-[[ "$t" == "$(cat "$cfg")" ]] || printf '%s\n' "$t" > "$cfg"
+# one copied in may be read-only
+if [[ "$t" != "$(cat "$cfg")" ]] && ! { { [[ -w "$cfg" ]] || chmod u+w "$cfg"; } && printf '%s\n' "$t" > "$cfg"; }; then
+    echo "sandbox-docker: couldn't write $cfg, so containers would have no proxy" >&2
+    exit 1
+fi
 # after the settings: a config.json copied in (og's files folder) replaces them while it runs
 if relay_running; then
     echo "  ok the relay is running"
