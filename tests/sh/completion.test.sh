@@ -69,6 +69,13 @@ expect_cmd 0 "…and every later argument keeps completing files" \
 expect_cmd 0 "…a name with a space, typed escaped or in quotes, still finds its file" \
   bash -c 'has "$(comp give cub "with\\ s")" "with space.txt" && has "$(comp give cub "\"with s")" "with space.txt" \
            && has "$(comp give cub "'"'"'with s")" "with space.txt"'
+mkdir -p "$FIX/ex/journals/cub" "$FIX/ex/journals/gone"
+expect_cmd 0 "og journal <TAB>: its subcommands, and every journal there is, a removed sandbox's too" \
+  bash -c 'o=$(comp journal ""); for w in export rm on off status cub gone; do has "$o" "$w" || exit 1; done; ! has "$o" fern'
+expect_cmd 0 "og journal rm|export <TAB>: the journals; on takes nothing" \
+  bash -c 'has "$(comp journal rm "")" gone && has "$(comp journal export "")" cub && ! has "$(comp journal on "")" cub'
+expect_cmd 0 "og journal export --format <TAB>: md and json" \
+  bash -c 'o=$(comp journal export --format ""); has "$o" md && has "$o" json && ! has "$o" cub'
 expect_cmd 0 "og take <TAB>: sandbox names" \
   bash -c 'o=$(comp take ""); has "$o" cub && has "$o" fern && ! has "$o" report.pdf'
 mkdir -p "$FIX/ex/sandboxes/sessions/oldbox/out" && touch "$FIX/ex/sandboxes/sessions/oldbox/out/old.txt"
@@ -193,7 +200,7 @@ expect_cmd 0 "completion.bash adds only completion: its helpers, its command lis
            . "$OGUN/completion.bash"
            now_f=$(declare -F | cut -d" " -f3 | sort); now_v=$(compgen -v | sort)
            added=$(comm -13 <(printf "%s\n" "$mid_f") <(printf "%s\n" "$now_f") | paste -sd" " -)
-           want=$(printf "%s\n" _og_complete _og_complete_args _og_comp_cmds _og_comp_names _og_comp_owners _og_comp_words _og_dirs \
+           want=$(printf "%s\n" _og_complete _og_complete_args _og_comp_cmds _og_comp_journals _og_comp_names _og_comp_owners _og_comp_words _og_dirs \
                   _og_dequote _og_exchange_box _og_mcp_registry _og_name_chars _og_reply _og_run _og_template_name_ok _og_template_recipes | sort | paste -sd" " -)
            [ "$added" = "$want" ] || { echo "functions added: [$added]"; exit 1; }
            newv=$(comm -13 <(printf "%s\n" "$mid_v") <(printf "%s\n" "$now_v") | grep -vxE "mid_f|mid_v|now_f|_" | paste -sd" " -)

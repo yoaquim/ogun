@@ -68,6 +68,8 @@ COMMANDS = {
                'sweep shared/ — text only, quarantine violators, commit the history'),
     'tidy': ('[--rm]',
                'find what removed sandboxes left behind: folders in the exchange (--rm: remove them) and stored secrets'),
+    'journal': ('[<name>] [--since <date>] [-n <count>] [--json] | export [<name>] [--since <date>] [--format md|json] | rm <name> | on | off | status',
+                  "what each sandbox's agent wrote in its journal, newest last; export it, remove one, or turn journals on or off for this Mac (off at first)"),
     'project': ('ls [--json] | add [<repo>] [--write]',
                   "the repo registry: what mounts into this repo's sandboxes"),
     'mcp': ('[ls [--json] | add <server> [--url <url>] [--repo <folder> | --all] | auth <server> | auth --all | load <name>]',
@@ -105,7 +107,7 @@ the sandbox persists until `og rm`.
 
 GROUPS = [("sandboxes", ["ls", "attach", "sh", "ssh", "stop", "ports", "rm"]),
           ("network", ["net", "allow", "policy"]),
-          ("files", ["give", "take", "ship", "scan", "tidy"]),
+          ("files", ["give", "take", "ship", "scan", "tidy", "journal"]),
           ("secrets", ["pass", "token"]),
           ("setup", ["login", "logout", "project", "mcp", "template", "skills", "doctor", "style", "log", "help"])]
 

@@ -5,7 +5,7 @@ import re
 import subprocess
 
 from ogun.core import boxes, log, naming, paths, records, sbx
-from ogun.exchange import folders
+from ogun.exchange import folders, journals
 from ogun.sandbox import sandboxes
 
 PROBE = paths.SCRIPTS / "unsafe-probe.sh"
@@ -62,7 +62,8 @@ def rm_clean(name: str, force: bool = False, known_gone: bool = False) -> bool:
     _record_rm(name)
     what = f"{name}" if p.returncode == 0 else f"what {name} left behind"
     if b != "failed":
-        log.ok(f"removed {what}", f"shared/{name} and its folder (files in out/) kept" if b == "kept" else f"shared/{name} kept")
+        kept = [f"shared/{name}", *(["its journal"] if journals.left(name) else []), *(["its folder (files in out/)"] if b == "kept" else [])]
+        log.ok(f"removed {what}", " and ".join(x for x in (", ".join(kept[:-1]), kept[-1]) if x) + " kept")
     log.record(f"{what} removed" + {"failed": ", but its folder couldn't be", "kept": "; its folder kept (files in out/)"}.get(b, ""))
     return b != "failed"
 
@@ -146,7 +147,7 @@ RM_HELP = dict(
         ("og rm <name> --if-clean", "only when no work or live session would be lost; says why when kept"),
     ],
     notes=["Unsaved work: commits no remote has, uncommitted changes, a Claude session still running. "
-           "Files waiting in its out/ keep its folder until taken. shared/<name> always stays."],
+           "Files waiting in its out/ keep its folder until taken. shared/<name> and its journal always stay."],
     examples=["og rm cub", "og rm cub --if-clean"],
 )
 

@@ -12,6 +12,7 @@ sandbox, its default network baseline) ship inside og. Yours live in one folder,
 | `marketplaces.json` | the plugin marketplaces this Mac's sandboxes mount | no plugins |
 | `templates/` | the recipes `og template` builds sandbox images from, `<name>.sh` each | no templates: a create uses sbx's own image; `og template` says so |
 | `appa.lock` | the OpenAPPA release sandboxes install, by version and SHA-256 | no OpenAPPA: `--appa` says so |
+| `journal.md` | what the `journal` command says to an agent, in place of og's own words ([journals](journal.md)) | og's own words |
 
 Each file may be a link, and is read through it; an edit og makes (`og project add`) goes to
 the file the link points at, never replacing the link. A file that's there but can't be read

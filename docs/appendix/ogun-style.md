@@ -208,6 +208,7 @@ names (`[ok]`, `[warn]`, `[error]`), never a color by name.
 | `og template` | classic: a build's steps |
 | `og attach` | classic: a warning only for a refresh that failed, then the session's own screen |
 | `og tidy` | classic: a section a folder whose sandbox is gone, what's in it as notes; each secret left for one a warning, its removal command beneath |
+| `og journal` | classic: a section an entry (time, sandbox, repo), its text beneath; the rest, one done line each |
 | `og ls` | table |
 
 `tests/test_docs.py` checks this list against each command's `FORMAT` in `cli.py`. A new

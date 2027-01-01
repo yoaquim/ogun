@@ -154,6 +154,7 @@ def setup(sb: str) -> bool:
         log.warn(f"  {log.WARNING} couldn't record the exchange's place, so og ship's script in {sb} won't find its out/; "
                  "to try again, run:", fix=log.cmd(f"og {sb} --sync"))
     session.ship_script(sb)
+    session.journal(sb)
     return True
 
 

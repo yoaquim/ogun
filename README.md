@@ -118,6 +118,7 @@ links, executables and files that aren't what their name says.
 | `boxes/<name>/in/` | read-only, that sandbox | files for one |
 | `boxes/<name>/out/` | read-write, that sandbox | its results, for you |
 | `shared/` | read-only; its own folder writable | notes between sandboxes |
+| `journals/<name>/` | read-write, that sandbox | its agent's [journal](docs/journal.md), off until you turn it on |
 
 ## Templates, MCP and plugins
 
@@ -164,6 +165,6 @@ with no configuration ([setup](docs/setup.md)).
 
 [Overview](docs/README.md) · [Setup](docs/setup.md) · [Sandboxes](docs/sandboxes.md) ·
 [Network](docs/network.md) · [Secrets](docs/secrets.md) · [Templates](docs/templates.md) ·
-[File exchange](docs/exchange.md) · [OpenAPPA](docs/appa.md) · [Config](docs/config.md) ·
+[File exchange](docs/exchange.md) · [Journals](docs/journal.md) · [OpenAPPA](docs/appa.md) · [Config](docs/config.md) ·
 [Customizing](docs/customize.md) ·
 [Testing](docs/testing.md)

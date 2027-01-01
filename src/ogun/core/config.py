@@ -14,6 +14,7 @@ NAMED = {
     "marketplaces.json": "the plugin marketplaces this Mac's sandboxes mount",
     "templates": "the recipes og builds sandbox images from",
     "appa.lock": "the OpenAPPA release sandboxes install, by version and SHA-256",
+    "journal.md": "what the journal command says to an agent, in place of og's own words",
     "profile": "which [profiles.<name>] of config.toml this Mac uses (OG_PROFILE wins)",
 }
 
