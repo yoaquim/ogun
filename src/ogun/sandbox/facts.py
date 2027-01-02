@@ -32,13 +32,14 @@ def mounts(yaml: str) -> list[dict]:
 
 
 def record(name: str, kind: str, ws: str, decision: dict | None, yaml: str, egress: list[str],
-           links: list[tuple[str, str]] = ()) -> bool:
+           links: list[tuple[str, str]] = (), inside: dict | None = None) -> bool:
     """The sandbox's record: its template, mounts and runtime egress, as JSON
     the secret grants add to later, written whole. A yaml that names another
     sandbox (another create wrote over it) is no record of this one. The
     .sbxenv.yaml can't serve as the record: the next create from the same folder
     writes over it, even while this one's `sbx env create` runs. links: (link, real
-    path) for each mount reached through a link, made inside at every setup."""
+    path) for each mount reached through a link, made inside at every setup. inside: with the
+    repo cloned in the sandbox, its empty folder and its clones (workspaces.py reads them)."""
     if not naming.name_ok(name):   # the name becomes a path
         return False
     if not yaml:
@@ -51,7 +52,7 @@ def record(name: str, kind: str, ws: str, decision: dict | None, yaml: str, egre
         rec = {"version": 1, "sandbox": name, "kind": kind,
                "created": datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
                "workspace": ws, "template": decision, "mounts": mounts(yaml), "egress": [x for x in egress if x],
-               "links": [[a, r] for a, r in links],
+               "links": [[a, r] for a, r in links], **(inside or {}),
                "secrets": []}   # filled by the secret grants once applied
         records.create(name, rec)
     except OSError:

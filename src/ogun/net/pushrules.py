@@ -4,7 +4,7 @@ on that repo's receive-pack path."""
 import re
 import subprocess
 
-from ogun.core import log, registry, sbx
+from ogun.core import log, registry, remotes, sbx
 
 # ── GitHub pushes: every sandbox reads GitHub (the baseline); each pushes only to its own repos ──
 
@@ -36,8 +36,11 @@ def push_repos(d: str) -> list[str]:
     urls = []
     for x in [d, *registry.related(d, "write", quiet=True)]:
         for r in _git(x, "remote"):
-            urls += _git(x, "config", "--get-all", f"remote.{r}.url")
-            urls += _git(x, "config", "--get-all", f"remote.{r}.pushurl")
+            # as the config has it, which a mounted checkout goes by, and as the Mac's git uses
+            # it, which a clone inside is given
+            for how in (("config", "--get-all", f"remote.{r}.url"), ("config", "--get-all", f"remote.{r}.pushurl"),
+                        ("remote", "get-url", "--all", r), ("remote", "get-url", "--push", "--all", r)):
+                urls += map(remotes.given, _git(x, *how))
     urls += registry.related(d, "push")
     return sorted({s for s in map(_slug, urls) if s})
 

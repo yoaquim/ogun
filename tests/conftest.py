@@ -19,6 +19,42 @@ FIXTURES = Path(__file__).parent / "fixtures"
 
 FAKED = ("sbx", "op", "curl", "git", "ssh")
 
+# the columns a test writes a rule in, a line each, cells set apart by two spaces or more
+RULE_COLUMNS = ("SOURCE", "CREATED VIA", "APPLIES TO", "POLICY", "POLICY_ID", "RULE", "RULE_ID", "TYPE", "METHOD", "PATH",
+                "DECISION", "PROTOCOLS", "RESOURCES")
+LS_HEAD = "   ".join(RULE_COLUMNS)
+
+
+def sbx_rules(rows: str) -> str:
+    """What `sbx policy ls --json` prints for rules a test writes a line each under
+    LS_HEAD (an indented line is one more host of the rule above), in the shape
+    fixtures/policy-ls.json has from a real sbx. Text under no LS_HEAD is passed as it is:
+    no output, or what sbx prints when it isn't its JSON."""
+    if not rows.startswith(LS_HEAD):
+        return rows
+    rules: list[dict] = []
+    for line in rows.splitlines()[1:]:
+        cells = [c for c in line.strip().split("  ") if c.strip()]
+        cells = [c.strip() for c in cells]
+        if not cells:
+            continue
+        if line[:1].isspace():
+            (host,) = cells
+            rules[-1]["resources"].append(host)
+            if "http_targets" in rules[-1]:
+                rules[-1]["http_targets"].append({"host": host, "path": rules[-1]["http_targets"][0]["path"]})
+            continue
+        c = dict(zip(RULE_COLUMNS, cells, strict=True))
+        r = {"id": c["RULE_ID"], "name": c["RULE_ID"], "policy_id": c["POLICY_ID"],
+             "scope": "global" if c["APPLIES TO"] == "all" else c["APPLIES TO"], "applies_to": c["APPLIES TO"],
+             "resource_type": c["TYPE"], "decision": c["DECISION"], "resources": [c["RESOURCES"]],
+             "layer": c["SOURCE"], "status": "active", "provenance": {"created_via": c["CREATED VIA"]}}
+        if c["TYPE"] == "http":
+            r["methods"] = c["METHOD"].split(",")
+            r["http_targets"] = [{"host": c["RESOURCES"], "path": c["PATH"]}]
+        rules.append(r)
+    return json.dumps({"rules": rules})
+
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item, call):
@@ -412,7 +448,7 @@ def stub(recipes, fakes):
 
     def set_(*images, tpl_fail=False, policy_fail=False, golden=(), leftover="", leftover_ws="", race_ws="",
              stop_fail=False, rm_fail=False, appa_fail=False, activate_fail=False, origin="", private="false",
-             recipe_fail=False, create_fail=False, op_fail=False):
+             recipe_fail=False, create_fail=False, op_fail=False, clone_fail=False):
         s.clear()
         s.answer(["template", "ls"], stdout=listing(*images), code=1 if tpl_fail else 0)
         s.answer(["settings", "get"], stdout="false\n")
@@ -427,7 +463,7 @@ def stub(recipes, fakes):
         s.answer(["stop"], code=1 if stop_fail else 0)
         s.answer(["rm"], code=1 if rm_fail else 0)
         for has, out, code in (("agent:none", "agent:none\n", 0), ("releases/download", "", int(appa_fail)),
-                               ("activate.sh", "", int(activate_fail)), ("remote get-url origin", origin and origin + "\n", 0),
+                               ("activate.sh", "", int(activate_fail)), ("clone-repo.sh", "", int(clone_fail)), ("remote get-url origin", origin and origin + "\n", 0),
                                ("gh api repos/", private + "\n", 0), ("bash -euo pipefail /tmp/ogun-recipe.sh", "", int(recipe_fail)),
                                ("claude update", "v 1.0 1.1\n", 0)):
             s.answer(["exec"], stdout=out, code=code, has=has)

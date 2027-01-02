@@ -30,7 +30,7 @@ no function over 60 (`tests/test_layout.py` holds all three):
 | Folder | What's in it |
 |---|---|
 | `core/` | the output (`log`, `boxes`), settings, paths, sandbox names, the registry, the `sbx` gateway, records |
-| `net/` | the rule table, the baseline and ssh-agent guard, GitHub push rules, the registry's egress, `og allow`, `og net` and its `--log`/`--check`, `og policy` |
+| `net/` | the rules sbx lists (its JSON), the baseline and ssh-agent guard, GitHub push rules, the registry's egress, `og allow`, `og net` and its `--log`/`--check`, `og policy` |
 | `exchange/` | the checks every file a sandbox wrote goes through, a sandbox's folders, `og scan`, `take`, `give`, `tidy` |
 | `sandbox/` | create (its choices, its record, the init offer), attach and its session, `ls`/`sh`/`stop`, `rm`, `out`, templates, setup, OpenAPPA, `ports`/`doctor` |
 | `secrets/` | `og pass` and what a sandbox holds, the secret grants, the GitHub token, the bare `og`, ssh keys |

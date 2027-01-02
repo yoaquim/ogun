@@ -7,7 +7,7 @@ import subprocess
 import pytest
 
 from conftest import use_profile
-from ogun.core import records
+from ogun.core import records, workspaces
 from ogun.secrets import bare
 
 
@@ -114,6 +114,16 @@ def test_a_default_name_whose_sandbox_is_another_folders_is_refused_before_any_t
     assert not [c for c in calls if c[:2] == ["secret", "set"]]
 
 
+def test_a_default_name_whose_sandbox_is_for_no_known_repo_is_refused_before_any_token(bare_og):
+    """Its record gone, sbx lists only og's empty folder, and it may be another owner's."""
+    run, app, _, _ = bare_og
+    listed = f"app  claude  running  {workspaces.empties()}/app.x1"
+    for args in (["--org", "acme"], ["--item", "github-pat-acme-desk"], []):
+        code, out, calls = run(app, *args, listed=listed)
+        assert code == 1 and "can't tell which repo sandbox 'app' is for" in out and "og rm app" in out
+        assert not [c for c in calls if c[:2] == ["secret", "set"]]
+
+
 def test_a_folder_with_a_space_in_its_name_attaches_to_its_own_sandbox(bare_og):
     """sbx's list, read at its spaces, gives the path cut short: another folder's, it would seem."""
     run, app, _, _ = bare_og
@@ -209,9 +219,9 @@ def attach(home, monkeypatch):
     ws = home / "Projects/personal/app"
     ws.mkdir(parents=True)
 
-    def run(*, explicit=False, ws=str(ws), d=str(ws), **opts):
+    def run(*, explicit=False, ws=str(ws), d=str(ws), at=str(ws), **opts):
         o = {**bare.parse([]), **opts}
-        return bare.attach_existing("app", d, ws, explicit, o, o["org"] or "personal")
+        return bare.attach_existing("app", d, ws, at, explicit, o, o["org"] or "personal")
 
     return run, said, ran, home
 
@@ -233,6 +243,15 @@ def test_named_on_purpose_it_attaches_to_another_folders_sandbox(attach):
     run, _, ran, home = attach
     (home / "other/app").mkdir(parents=True)
     assert run(ws=str(home / "other/app"), explicit=True) and "token_refresh" in ran
+
+
+def test_sync_sets_the_remotes_where_the_checkout_is_inside(attach, monkeypatch):
+    from ogun.sandbox import base, session
+    run, _, _, home = attach
+    got = []
+    monkeypatch.setattr(session, "https_remotes", lambda sb, d: got.append(d) or True)
+    monkeypatch.setattr(base, "setup", lambda sb, ws, at: got.append((ws, at)) or True)
+    assert run(sync=True, at="/in/app") and got == [(str(home / "Projects/personal/app"), "/in/app"), "/in/app"]
 
 
 def test_appa_asked_of_a_sandbox_made_without_it_is_refused(attach, capfd):

@@ -98,7 +98,8 @@ def targets(cmd: str, who: str, sc: list[str], rest: list[str]) -> tuple[list[st
     # a push is per sandbox: with --all, the fix names one
     one, them = ("<name>", "one sandbox") if who == "--all" else (who, who)
     hs, repos = [], []
-    for a in rest:
+    # sbx takes several hosts in one argument, set apart by commas: each is checked as one typed apart
+    for a in (x for arg in rest for x in ([p for p in arg.split(",") if p] or [arg])):
         if a.lower() in _WHOLE_GITHUB:
             log.err(f"og {cmd}: not all of github.com — every sandbox reads it already; to let {them} push to a repo:",
                     fix=log.cmd(f"og allow {one} github.com/<owner>/<repo>"))
@@ -142,6 +143,18 @@ def hosts(cmd: str, sc: list[str], hs: list[str], rdonly: bool) -> bool:
     # no upload or post, though a GET's own address can still carry data (docs/network.md)
     how = ["--method", "GET,HEAD"] if rdonly else []
     sb = sc[1] if sc else ""
+    # an http rule on a host decides every request to it, so reading only on one the agent
+    # itself posts to (its API) would cut the agent off, whole-host allow or not
+    if rdonly:
+        kit = ruletable.given_in_full(sb, hs)
+        if kit is None:
+            log.err(f"og {cmd}: couldn't read sbx's rules, so whether {', '.join(hs)} is a host {sb or 'a sandbox'}'s agent itself "
+                    "sends to isn't known; reading only there would cut the agent off, so nothing was allowed")
+            return False
+        if kit:
+            log.err(f"og {cmd}: {', '.join(kit)} — sbx gives {sb or 'a sandbox'} that in full for its agent, which sends to it; "
+                    "reading only would refuse what the agent sends, so nothing was allowed")
+            return False
     if not ruletable.run_quiet(cmd, f"allowing {', '.join(hs)}", "policy", "allow", "network", *sc, ",".join(hs), *how):
         return False
     log.ok(f"{sb or 'every sandbox'} may reach {', '.join(hs)}{' (reading only)' if rdonly else ''}")

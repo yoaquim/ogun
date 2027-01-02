@@ -2,8 +2,9 @@
 before anything is made, which template it starts from and why, the plugin
 marketplaces and other folders it mounts, its .sbxenv.yaml (envfile.py), `sbx env create`,
 the runtime egress its template asks for, the record og keeps of all of it, and
-the setup after. A folder that isn't a repo yet is offered one first
-(init.py). The bare og (bare.py) calls create()."""
+the setup after. A repo with a remote is cloned inside and none of its folder on the Mac
+mounted (clone.py); one with none is mounted, as sbx's own clone. A folder that isn't a repo
+yet is offered one first (init.py). The bare og (bare.py) calls create()."""
 
 import os
 import re
@@ -12,7 +13,8 @@ from pathlib import Path
 
 from ogun.core import boxes, config, log, naming, sbx, settings
 from ogun.net import baseline, egress, pushrules
-from ogun.sandbox import appa, choose, envfile, facts, guide, homefiles, init, template
+from ogun.sandbox import appa, choose, clone, envfile, facts, guide, homefiles, template
+from ogun.sandbox.undo import fail_removed, gone_if_stopped, remove_stopped
 
 # ── the create itself ──
 
@@ -114,12 +116,6 @@ def skills() -> bool:
     return True
 
 
-def fail_removed(name: str) -> None:
-    from ogun.sandbox import remove
-    if not remove.rm_clean(name):
-        log.warn(f"  {log.WARNING} could not remove '{name}'; do it now:", fix=log.cmd(f"og rm {name} --force"))
-
-
 def name_refused(name: str) -> bool:
     """A name og won't make a sandbox under, said with why."""
     from ogun.exchange import folders
@@ -145,13 +141,6 @@ def name_refused(name: str) -> bool:
                 "share directories; pick another name with --name")
         return True
     return False
-
-
-def _listed(title: str, xs: list[str]) -> None:
-    if xs:
-        log.step(title)
-        for x in xs:
-            log.note(x)
 
 
 def recipe_appa(decision: dict) -> tuple[int, str]:
@@ -196,15 +185,16 @@ def allow_runtime_egress(name: str, decision: dict) -> list[str]:
     return regress
 
 
-def turn_on_appa(name: str, org: str, item: str, d: str, rel: list[str]) -> bool:
+def turn_on_appa(name: str, org: str, item: str, d: str, rel: list[str], at: str = "") -> bool:
     """Fails closed: a sandbox that asked for OpenAPPA and didn't get it is removed,
     never left looking as if it had it. Its token comes first: the policy asks
-    GitHub whether the origin is private (og's appa/policy.py)."""
+    GitHub whether the origin is private (og's appa/policy.py). at: its clone inside, which
+    needed the token before this."""
     from ogun.secrets import github
-    if not (github.set_token(name, org, item) and appa.install(name)):
+    if not ((at or github.set_token(name, org, item)) and appa.install(name)):
         fail_removed(name)
         return False
-    if not appa.activate(name, d, rel):
+    if not appa.activate(name, d, at or d, rel):
         log.err(f"og: OpenAPPA couldn't be turned on in '{name}' (above) — removing it")
         fail_removed(name)
         return False
@@ -213,13 +203,10 @@ def turn_on_appa(name: str, org: str, item: str, d: str, rel: list[str]) -> bool
     return True
 
 
-def create(name: str, org: str, d: str, kind: str = "session", item: str = "", appa_on: bool = False) -> bool:
-    """.sbxenv.yaml, `sbx env create`, its record, setup, and its token. Every
-    refusal comes before anything is made."""
-    from ogun import mcp
-    from ogun.core import registry
-    from ogun.exchange import folders, journals
-    from ogun.secrets import approval, github, sshkeys
+def ready(name: str, d: str, item: str) -> bool:
+    """Every refusal that needs no question and no plan, before anything is made."""
+    from ogun.exchange import journals
+    from ogun.secrets import github, sshkeys
     # the name, sign-in and ssh-agent refusals come before anything is reserved,
     # and so does the check of the ssh-keys folder every sandbox will mount
     if name_refused(name) or not signed_in() or not baseline.ssh_agent_off(name) or not sshkeys.keys_check():
@@ -230,20 +217,34 @@ def create(name: str, org: str, d: str, kind: str = "session", item: str = "", a
         log.err("og: no profile and no token_name, so og can't name this Mac's GitHub token items; nothing was made. "
                 "Choose a profile (OG_PROFILE, or ~/.config/ogun/profile) or set token_name (docs/appendix/flags-and-env.md)")
         return False
+    if not item:
+        github.endings()        # token items og can't tell apart stop here, not with the sandbox made and no repo in it
     baseline.baseline_lists()   # a [baseline] og can't read stops here, not with the sandbox half set up
     guide.on()                  # and so does an agent_guide that's neither on nor off
     journals.invitation()       # and a journal.md og can't read
-    if not homefiles.check(d):   # nor files it couldn't copy in
+    return homefiles.check(d)   # nor files it couldn't copy in
+
+
+def create(name: str, org: str, d: str, kind: str = "session", item: str = "", appa_on: bool = False) -> bool:
+    """.sbxenv.yaml, `sbx env create`, its record, setup, and its token. Every
+    refusal comes before anything is made."""
+    from ogun import mcp
+    from ogun.core import registry
+    from ogun.exchange import folders
+    from ogun.secrets import approval, sshkeys
+    if not ready(name, d, item):
         return False
+    src = clone.source(d)
+    (clone.warn_unpushed if src else clone.warn_mounted)(d)
     # secret grants: asked about before anything exists, so a "no" leaves no half-made sandbox
     given = approval.approved(d)
     sshkd = sshkeys.keys_dir()
     # always regenerated at creation: the file is local, deterministic, and the
     # related mounts / MCP set may have changed since it was last written
-    rel = [x for x in registry.related(d) if x]
-    _listed("related, mounted read-only:", rel)
-    _listed("MCP servers (register with 'sbx mcp add' first):", mcp.servers(d))
-    mkt, links = mount_plan(d, rel, sshkd)
+    rel = [x for x in registry.related(d) if x and x != d]
+    envfile.listed("related, mounted read-only:", rel)
+    envfile.listed("MCP servers (register with 'sbx mcp add' first):", mcp.servers(d))
+    mkt, links = envfile.mount_plan(d, rel, sshkd, mounted=src is None)
     img, decision = choose.choose_template(d)
     rc, v = recipe_appa(decision)
     if rc == 2:
@@ -260,69 +261,102 @@ def create(name: str, org: str, d: str, kind: str = "session", item: str = "", a
     if box is None:
         log.err(f"og: no exchange box for '{name}' after reservation")
         return False
-    yaml = envfile.env_yaml(name, d, box, rel, mkt, sshkd, img)
-    env = envfile.write_env(d, yaml)
-    if env is None or not skills():
+    ws = clone.make_empty(name) if src else d
+    if not ws:
         return False
-    log.step(f"create sandbox '{name}' ({org}, {kind})")
-    if not env_create(name, env):
+    yaml = envfile.env_yaml(name, ws, box, rel, mkt, sshkd, img, mounted=src is None)
+    env = envfile.write(clone.env_file(ws), yaml) if src else envfile.write_env(d, yaml)
+    if env is None or not skills() or not _sbx_made(name, f"{org}, {kind}", env, ws if src else ""):
+        clone.discard(ws)
         return False
     # what was decided for it — template, mounts as this create wrote them (another
     # create from the same workspace may write over the file meanwhile), runtime
-    # egress; a record that could not be written is warned, never fatal
-    facts.record(name, kind, d, decision, yaml, allow_runtime_egress(name, decision), links)
-    return finish(name, org, item, d, rel, given, appa_on)
+    # egress; one that could not be written is warned, and fatal only with the repo cloned
+    # inside, as nothing else says which repo the sandbox is for
+    with gone_if_stopped(name, bool(src or appa_on), ws):
+        clone.drop_empty(name)   # of an earlier sandbox of the name, removed outside og
+        inside = {"empty": ws, "clones": [{"folder": d, "remote": src.url, "path": src.path}]} if src else {}
+        recorded = facts.record(name, kind, d, decision, yaml, allow_runtime_egress(name, decision), links, inside)
+    if not recorded and src:
+        log.err(f"og: with no record, og couldn't tell which repo '{name}' is for (above) — removing it")
+        fail_removed(name)
+        clone.discard(ws)
+        return False
+    return finish(name, org, item, d, rel, given, appa_on, src)
 
 
-def mount_plan(d: str, rel: list[str], sshkd: str) -> tuple[list[str], list[tuple[str, str]]]:
-    """The plugin marketplaces to mount (real paths, read-only, none another rule already
-    mounts: the workspace, a related checkout), and each mount reached through a link
-    as (link, real path), which setup makes inside. A link in a mounted folder whose
-    target no mount covers is said, never mounted."""
-    from ogun.exchange import folders
-    named = [x for x in choose.marketplaces(d) if x]
-    mkt = [x for x in dict.fromkeys(init.real_path(m) for m in named) if x not in (d, init.real_path(d)) and x not in rel]
-    _listed("plugin marketplaces, mounted read-only:", mkt)
-    hosts = envfile.host_mounts(d, rel)
-    # every link whose target some mount covers, the workspace and related checkouts
-    # included: a mount skipped as already mounted still needs its own name inside
-    covered = [*mkt, *(r for _, r in hosts), d, init.real_path(d), *rel]
-    links = list(dict.fromkeys(p for p in [*(envfile.linked(a) for a, _ in envfile.host_named()),
-                                           *(envfile.linked(m) for m in named)] if p and p[1] in covered))
-    # a folder's link before any link below it: making the deeper one first would put a
-    # real folder where the shallower link goes
-    links.sort(key=lambda p: p[0].rstrip("/").count("/"))
-    envfile.say_outside_links([r for _, r in hosts] + mkt,
-                              [d, init.real_path(d), *rel, *(r for _, r in hosts), *mkt, sshkd,
-                               init.real_path(str(folders.exchange()))])
-    return mkt, links
+def _sbx_made(name: str, what: str, env: Path, empty: str) -> bool:
+    """empty: the folder og made for it, if it has a repo to clone."""
+    log.step(f"create sandbox '{name}' ({what})")
+    try:
+        if env_create(name, env):
+            return True
+        if empty and clone.made_on(name, empty):
+            fail_removed(name)
+        return False
+    except KeyboardInterrupt:
+        if empty and clone.made_on(name, empty):
+            remove_stopped(name, empty)
+        raise
 
 
-def finish(name: str, org: str, item: str, d: str, rel: list[str], given: list, appa_on: bool) -> bool:
-    """Everything after sbx made it: the agent's absence proved, its MCP servers,
-    network baseline, setup, OpenAPPA, remotes, push rules, grants, egress, token."""
-    from ogun import mcp
+def finish(name: str, org: str, item: str, d: str, rel: list[str], given: list, appa_on: bool,
+           src: clone.Source | None = None) -> bool:
+    """Everything after sbx made it: the agent's absence proved, its MCP servers, network
+    baseline, setup, OpenAPPA, remotes, push rules, grants, egress, token. With a repo to
+    clone, what reaches it (the last four) and the clone come before the setup, whose
+    provision command may need the checkout; one that can't be cloned is removed."""
     from ogun.sandbox import base, session
-    from ogun.secrets import github, grants, sshkeys
+    from ogun.secrets import github
+    at = src.path if src else d
+    with gone_if_stopped(name, bool(src or appa_on)):
+        begun = _begin(name, org, item, d, given, src)
+    if not begun:
+        fail_removed(name)
+        return False
+    with gone_if_stopped(name, appa_on):
+        if not base.setup(name, d, at):
+            if appa_on:   # its record doesn't name OpenAPPA yet: kept, its next attach would start plain claude
+                log.err(f"og: '{name}' was to have OpenAPPA, and its setup failed before that (above) — removing it")
+                fail_removed(name)
+            return False
+        if appa_on and not turn_on_appa(name, org, item, d, rel, src.path if src else ""):
+            return False
+    log.step("remotes")
+    session.https_remotes(name, at)
+    if not src:
+        access(name, d, given)
+    if appa_on:
+        return True
+    if not src and not github.set_token(name, org, item):
+        return False
+    appa_remind(name, at)
+    return True
+
+
+def _begin(name: str, org: str, item: str, d: str, given: list, src: clone.Source | None) -> bool:
+    """finish()'s steps up to the clone. False: the sandbox isn't to be kept."""
+    from ogun import mcp
+    from ogun.secrets import github, sshkeys
     # the saved setting passed before; the sandbox proves the daemon applied it.
     # One that still sees the agent is removed (its box with it) before
     # anything runs in it.
     if not sshkeys.agent_absent(name):
-        fail_removed(name)
         return False
     mcp.refresh(name, d)
     log.step("network baseline")
     if not baseline.baseline():
         log.warn(f"  {log.WARNING} could not apply baseline policy")
-    if not base.setup(name, d):
-        if appa_on:   # its record doesn't name OpenAPPA yet: kept, its next attach would start plain claude
-            log.err(f"og: '{name}' was to have OpenAPPA, and its setup failed before that (above) — removing it")
-            fail_removed(name)
-        return False
-    if appa_on and not turn_on_appa(name, org, item, d, rel):
-        return False
-    log.step("remotes")
-    session.https_remotes(name, d)
+    if not src:
+        return True
+    access(name, d, given)
+    return github.set_token(name, org, item) and clone.clone(name, src)
+
+
+def access(name: str, d: str, given: list) -> None:
+    """What the sandbox may reach: its repos' pushes, its secret grants, its registry
+    domains. One that can't be set warns."""
+    from ogun.secrets import grants
     if not pushrules.push_repos(d):
         log.step("GitHub pushes: none (no GitHub remote)")
     elif not pushrules.push_rules(name, d, say=False):
@@ -331,12 +365,6 @@ def finish(name: str, org: str, item: str, d: str, rel: list[str], given: list, 
         log.warn(f"  {log.WARNING} not every secret grant was applied (above)")
     if not egress.egress_sync(name, d):
         log.warn(f"  {log.WARNING} not every domain its registry entry lists was allowed (above)")
-    if appa_on:
-        return True
-    if not github.set_token(name, org, item):
-        return False
-    appa_remind(name, d)
-    return True
 
 
 _GITHUB_ORIGIN = re.compile(r"(https://github\.com/|git@github\.com:)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)")

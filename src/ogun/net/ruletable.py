@@ -1,7 +1,8 @@
-"""sbx's network rules as og reads and changes them: the rule table (`sbx policy ls
---wide`), what a rule covers and narrows, removing one, and sbx calls whose failure is said."""
+"""sbx's network rules as og reads and changes them: the rules sbx lists (`sbx policy ls
+--json`), what a rule covers and narrows, removing one, and sbx calls whose failure is said."""
 
 import fnmatch
+import json
 import re
 import shlex
 import subprocess
@@ -43,54 +44,68 @@ def allow_twice(*args: str) -> bool:
     return p.returncode == 0
 
 
-# ── sbx's rule table ──
+# ── sbx's rules ──
 
-# a row's cells, and the header's names, are set apart by two spaces or more: a name or
-# a cell may hold one ("CREATED VIA", a status of several words)
-_CELLS = re.compile(r" {2,}")
-# the columns og reads, by sbx's names for them
-_COLUMNS = {"via": "CREATED VIA", "scope": "APPLIES TO", "id": "RULE_ID", "type": "TYPE", "method": "METHOD",
-            "path": "PATH", "decision": "DECISION", "res": "RESOURCES"}
+_DECISIONS = ("allow", "deny")
+_FALLBACK = "default-deny-all"
+
+
+def _strings(v: object) -> bool:
+    return isinstance(v, list) and bool(v) and all(isinstance(x, str) and x for x in v)
+
+
+def _rule(raw: object) -> dict | bool | None:
+    """One rule of sbx's JSON as og holds it; None for one of a type og doesn't read
+    (a filesystem rule); False for one og can't place."""
+    if not isinstance(raw, dict):
+        return False
+    id_, scope, type_, decision = (raw.get(k) for k in ("id", "applies_to", "resource_type", "decision"))
+    prov = raw.get("provenance", {})   # sbx's own last rule, the deny of everything else, has none
+    if not (all(isinstance(x, str) and x for x in (id_, scope, type_, decision)) and _strings(raw.get("resources"))
+            and isinstance(prov, dict) and isinstance(prov.get("created_via", "-"), str)
+            and (scope == "all" or scope.startswith("sandbox:")) and decision in _DECISIONS):
+        return False
+    # sbx's own deny when no rule decides: any allow wins over it, so it is no block of yours
+    if type_ not in ("network", "http") or (id_ == _FALLBACK and "provenance" not in raw):
+        return None
+    method = path = "-"
+    if type_ == "http":
+        targets = raw.get("http_targets")
+        if not (_strings(raw.get("methods")) and isinstance(targets, list) and targets
+                and all(isinstance(t, dict) and isinstance(t.get("path"), str) and t["path"] for t in targets)):
+            return False
+        # og sets a rule with one path, and removes or sets it again by that one
+        paths = {t["path"] for t in targets}
+        if len(paths) != 1:
+            return False
+        method, path = ",".join(raw["methods"]), paths.pop()
+    return {"scope": scope, "via": prov.get("created_via", "-"), "id": id_, "type": type_, "method": method, "path": path,
+            "decision": decision, "res": list(raw["resources"])}
 
 
 def read_rules() -> list[dict] | None:
-    """Every network rule sbx lists (`policy ls --wide`): of type network (a host)
+    """Every network rule sbx lists (`policy ls --json`): of type network (a host)
     or http (a host limited to a method and a path: a read-only allow, a push),
-    with its id, scope (all or sandbox:<name>), how it came (default, kit,
-    added, approval), decision, method, path and resources; None when sbx didn't
-    answer or its table can't be placed. A rule is a row; its further resources are
-    indented lines under it. Each cell is found by its column's name in the header,
-    so a column sbx adds or moves changes nothing; a header without one og reads, a
-    row of another width, an indented line that is no single resource under a row,
-    or text under no header are a table og can't read, never an empty list, which
-    would read as no rule at all. Only no output is no rules."""
-    p = sbx.run("policy", "ls", "--wide")
+    with its id, scope (all or sandbox:<name>), how it came (default, provisioned
+    with the sandbox's kit, added, approval), decision, method, path and resources;
+    None when sbx didn't answer or what it printed can't be placed. sbx's JSON, never
+    the table it prints for a reader, whose columns and lines it changes. Output that
+    isn't that JSON, or one rule without a field og reads or with one of another kind,
+    is rules og can't read, never an empty list, which would read as no rule at all.
+    Only no output, or an empty list of rules, is no rules."""
+    p = sbx.run("policy", "ls", "--json")
     if p.returncode != 0:
         return None
-    at: dict[str, int] | None = None
-    width = 0
-    out: list[dict | None] = []
-    for line in (p.stdout or "").splitlines():
-        cells = _CELLS.split(line.strip())
-        if at is None and _COLUMNS["id"] in cells:
-            if any(name not in cells for name in _COLUMNS.values()):
-                return None
-            at, width = {k: cells.index(name) for k, name in _COLUMNS.items()}, len(cells)
-        elif at is None or not line.strip():
-            continue
-        # a row: any line under the header that isn't indented, whatever its first cell starts with
-        elif not line[:1].isspace():
-            if len(cells) != width:
-                return None
-            r = {k: cells[i] for k, i in at.items()}
-            out.append({**r, "res": [r["res"]]} if r["type"] in ("network", "http") else None)
-        # a further resource: one cell, under a row (a row whose first cell is blank is neither)
-        elif not out or len(cells) != 1:
-            return None
-        elif out[-1]:
-            out[-1]["res"].append(cells[0])
-    # text with no header og knows is no table of no rules
-    if at is None and (p.stdout or "").strip():
+    if not (p.stdout or "").strip():
+        return []
+    try:
+        got = json.loads(p.stdout)
+    except ValueError:
+        return None
+    if not (isinstance(got, dict) and isinstance(got.get("rules"), list)):
+        return None
+    out = [_rule(raw) for raw in got["rules"]]
+    if any(r is False for r in out):
         return None
     return [r for r in out if r]
 
@@ -98,6 +113,12 @@ def read_rules() -> list[dict] | None:
 def rm_cmd(who: str, res: str) -> str:
     """The og net --rm line that removes a rule, for a message."""
     return log.cmd(f"og net {who} {shlex.quote(res)} --rm")
+
+
+def _name(pattern: str) -> str:
+    """A host or pattern as it is compared: lowercase, its scheme, a trailing slash and a port off."""
+    d = re.sub(r"^[a-z]+://", "", pattern.strip().lower()).removesuffix("/")
+    return re.sub(r":\d+$", "", d)
 
 
 def _covers(host: str, res: str) -> bool:
@@ -136,6 +157,20 @@ def rule_notes(kind: str, sb: str, hosts: list[str]) -> bool:
     return True
 
 
+def given_in_full(sb: str, hosts: list[str]) -> list[str] | None:
+    """Of hosts, those sbx itself gives the sandbox in full (every sandbox's, with
+    no sb): the rule provisioned with its kit, the agent's own hosts. A pattern
+    covering one counts, as does one a kit's pattern covers. None when the rules
+    couldn't be read: unknown, never none of them."""
+    rules = read_rules()
+    if rules is None:
+        return None
+    theirs = [res for r in rules if r["via"] == "provisioned" and r["type"] == "network" and r["decision"] == "allow"
+              and (not sb or r["scope"] == f"sandbox:{sb}") for res in r["res"]]
+    theirs = [_name(res) for res in theirs]
+    return [h for h in hosts if any(fnmatch.fnmatchcase(_name(h), res) or fnmatch.fnmatchcase(res, _name(h)) for res in theirs)]
+
+
 # ── og allow ──
 
 def covers_github(pattern: str) -> bool:
@@ -144,8 +179,7 @@ def covers_github(pattern: str) -> bool:
     rule's resource: `*github.com`, `*.com`, `git*` and `**` all cover it. A
     whole-host github.com allow undoes the push limit (a POST to any repo's
     git-receive-pack), so no pattern may cover it."""
-    d = re.sub(r"^[a-z]+://", "", pattern.strip().lower()).removesuffix("/")
-    d = re.sub(r":\d+$", "", d)
+    d = _name(pattern)
     return any(fnmatch.fnmatchcase(h, d) for h in ("github.com", "www.github.com"))
 
 

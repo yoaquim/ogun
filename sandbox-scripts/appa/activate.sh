@@ -23,7 +23,7 @@ fail() { echo "activate: $*" >&2; exit 1; }
 
 mkdir -p "$(dirname "$marker")"; printf '%s\n' "$v" > "$marker"
 if [[ -n "$prov" ]]; then
-    bash -lc "$prov" >/dev/null || fail "the provision command failed"
+    (cd "$ws" 2>/dev/null; bash -lc "$prov" >/dev/null) || fail "the provision command failed"
 fi
 # where sbx mounts its skills store there read-only, a folder OpenAPPA's skill can go in
 "$here/skills.sh" || fail "couldn't make ~/.claude/skills writable for OpenAPPA's skill"
@@ -33,7 +33,9 @@ fi
 [[ -f "$HOME/.claude/settings.json" ]] || echo '{}' > "$HOME/.claude/settings.json"
 [[ -d "$HOME/.claude/skills" && ! -L "$HOME/.claude/skills" ]] || fail "$HOME/.claude/skills is still a link; OpenAPPA can't add its skill"
 
-appa plugin install claude-code --no-agent-yell --json --revision "$v" >/dev/null || fail "appa plugin install claude-code failed"
+# with --json its reason for a failure is on stdout
+said=$(appa plugin install claude-code --no-agent-yell --json --revision "$v") \
+    || fail "appa plugin install claude-code failed: $(jq -r '.error.message // .' <<<"$said" 2>/dev/null || printf '%s' "$said")"
 [[ -x "$data/bin/appa" && -f "$conf/appa.toml" && -f "$data/clappa.settings.json" ]] || fail "the plugin install left no runtime, policy or clappa settings"
 
 jq '(.hooks // {}) | with_entries(.value |= map(select(any(.hooks[]?; (.command // "") | endswith("/appa")))))
