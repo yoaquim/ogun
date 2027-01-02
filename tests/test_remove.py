@@ -156,6 +156,50 @@ def test_a_plain_rm_tells_the_check_the_workspace_too(sb):
     assert [c[-2:] for c in s.calls if c[:1] == ["exec"]] == [["--root", "/w"]]
 
 
+def told(s) -> list[str]:
+    """The workspace each check was given."""
+    return [c[c.index("--root") + 1] for c in s.calls if c[:1] == ["exec"]]
+
+
+def placed(s, where: str) -> None:
+    """run1 listed with where as its workspace, and its check finding nothing."""
+    s.clear()
+    s.answer(["ls"], stdout=f"NAME     STATUS   WORKSPACE\nrun1     running  {where}\n")
+    s.answer(["exec"])
+    s.answer(["rm", "run1"], has="--force")
+
+
+def test_the_check_gets_the_whole_path_of_a_workspace_with_a_space(og, sb):
+    """sbx's table, read at its spaces, cuts it; og's record of the sandbox has it whole."""
+    _, set_ = sb
+    s = set_()
+    placed(s, "/x/My Project")
+    records.create("run1", {"workspace": "/x/My Project"})
+    assert remove.unsafe_reasons("run1") == []
+    assert og("rm", "run1", "--if-clean")[0] == 0
+    assert told(s) == ["/x/My Project"] * 2 and rms(s) == [["rm", "run1", "--force"]]
+
+
+def test_one_with_no_record_has_the_listed_path_checked_for_inside(sb, tmp_path):
+    """A folder beside it that the path could be cut from leaves it open which is meant. The
+    check settles that: the listed one is in the sandbox, or is a reason to keep it."""
+    _, set_ = sb
+    s = set_()
+    (tmp_path / "proj copy").mkdir()
+    placed(s, str(tmp_path / "proj"))
+    assert remove.unsafe_reasons("run1") == [] and told(s) == [str(tmp_path / "proj")]
+
+
+def test_one_listed_with_no_workspace_is_kept(og, sb):
+    _, set_ = sb
+    s = set_()
+    placed(s, "-")
+    why = "sbx ls gives no workspace for run1"
+    assert why in remove.unsafe_reasons("run1")[0]
+    code, out, err = og("rm", "run1", "--if-clean")
+    assert code == 3 and (out + err).startswith("kept: " + why) and rms(s) == []
+
+
 def test_an_sbx_that_cant_list_keeps_it_gone_is_proven_never_assumed(og, sb):
     e, set_ = sb
     s = set_(ls_fail=True)
