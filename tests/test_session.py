@@ -12,7 +12,7 @@ import pytest
 
 from conftest import FIXTURES
 from ogun import cli
-from ogun.core import paths, records
+from ogun.core import paths, records, workspaces
 from ogun.sandbox import session
 
 
@@ -189,6 +189,60 @@ def test_og_v_attach_shows_each_sbx_call_the_session_included(at, fakes):
     assert "$ sbx policy allow network --sandbox box github.com --method POST" in out + err
 
 
+# ── one whose repo is cloned inside ──
+
+CLONE = "/home/agent/Projects/box"
+
+
+@pytest.fixture
+def cloned(at, fakes):
+    """og attach box, listed at the empty folder og made for it; its record as given."""
+    run, ws, notes = at
+    empty = str(workspaces.empties() / "box.a1")
+
+    def go(*args, appa=False, recorded=True, ensure=0):
+        if recorded:
+            records.create("box", {"version": 1, "sandbox": "box", "workspace": ws, "empty": empty,
+                                   "clones": [{"folder": ws, "path": CLONE}], **({"appa": {"version": "v0.37.0"}} if appa else {})})
+        answer = fakes.sbx.answer
+        fakes.sbx.answer = lambda prefix, **k: answer(prefix, **{**k, **({"stdout": k["stdout"].replace(ws, empty)} if prefix == ["ls"] else {})})
+        try:
+            return run(*args, ensure=ensure)
+        finally:
+            fakes.sbx.answer = answer
+
+    return go, ws, notes
+
+
+def test_a_cloned_ones_session_starts_in_its_clone(cloned, fakes):
+    go, _, _ = cloned
+    assert go()[0] == 0
+    assert ["run", "--name", "box", "--workdir", CLONE, "claude"] in fakes.sbx.calls
+
+
+def test_its_remotes_are_set_in_the_clone_and_its_rules_come_from_the_macs_folder(cloned, fakes):
+    go, _, _ = cloned
+    go()
+    assert next(c for c in fakes.sbx.calls if "insteadOf" in " ".join(c))[-1] == CLONE
+    assert ["policy", "allow", "network", "--sandbox", "box", "github.com", "--method", "POST",
+            "--path", "/octocat/box.git/git-receive-pack"] in fakes.sbx.calls
+
+
+def test_a_protected_one_starts_clappa_in_its_clone_turned_on_for_it_with_the_repos_mounts(cloned, fakes):
+    go, _, notes = cloned
+    assert go(appa=True, ensure=3)[0] == 0
+    assert where(fakes.sbx.calls, lambda c: "activate.sh" in " ".join(c) and c[-2:] == [CLONE, notes])
+    assert fakes.sbx.calls[clappa(fakes.sbx.calls)[0]][-1] == CLONE
+
+
+def test_one_whose_record_is_gone_gets_a_session_but_no_repos_rules(cloned, fakes):
+    """Only the record says which repo it is for: none is guessed."""
+    go, _, _ = cloned
+    go(recorded=False)
+    assert session_of(fakes.sbx.calls)
+    assert not any("git-receive-pack" in " ".join(c) for c in fakes.sbx.calls)
+
+
 # ── leaving: og asks and says nothing more ──
 
 def test_leaving_asks_the_sandbox_nothing_more_and_keeps_the_sessions_exit_status(at, fakes):
@@ -211,7 +265,7 @@ def _after(lines: list[str], text: str, n: int) -> str:
 
 
 def test_the_session_attach_guard_runs_after_its_upkeep():
-    assert 'if not guard("attach"):' in _after(_src(session), "upkeep(sb, ws, True)", 1)
+    assert 'if not guard("attach"):' in _after(_src(session), "upkeep(sb, ws, at, True)", 1)
 
 
 def test_both_attach_paths_run_the_session_upkeep():

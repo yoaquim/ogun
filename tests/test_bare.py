@@ -209,9 +209,9 @@ def attach(home, monkeypatch):
     ws = home / "Projects/personal/app"
     ws.mkdir(parents=True)
 
-    def run(*, explicit=False, ws=str(ws), d=str(ws), **opts):
+    def run(*, explicit=False, ws=str(ws), d=str(ws), at=str(ws), **opts):
         o = {**bare.parse([]), **opts}
-        return bare.attach_existing("app", d, ws, explicit, o, o["org"] or "personal")
+        return bare.attach_existing("app", d, ws, at, explicit, o, o["org"] or "personal")
 
     return run, said, ran, home
 
@@ -233,6 +233,15 @@ def test_named_on_purpose_it_attaches_to_another_folders_sandbox(attach):
     run, _, ran, home = attach
     (home / "other/app").mkdir(parents=True)
     assert run(ws=str(home / "other/app"), explicit=True) and "token_refresh" in ran
+
+
+def test_sync_sets_the_remotes_where_the_checkout_is_inside(attach, monkeypatch):
+    from ogun.sandbox import base, session
+    run, _, _, home = attach
+    got = []
+    monkeypatch.setattr(session, "https_remotes", lambda sb, d: got.append(d) or True)
+    monkeypatch.setattr(base, "setup", lambda sb, ws: got.append(ws) or True)
+    assert run(sync=True, at="/in/app") and got == [str(home / "Projects/personal/app"), "/in/app"]
 
 
 def test_appa_asked_of_a_sandbox_made_without_it_is_refused(attach, capfd):

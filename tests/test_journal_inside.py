@@ -257,20 +257,20 @@ def sent(s) -> list[tuple[str, str]]:
 def test_setup_and_every_attach_install_it_whether_journals_are_on_or_off(box):
     assert base.setup("box")
     journals.turn(True)
-    session.upkeep("box", "", existed=True)
+    session.upkeep("box", "", "", existed=True)
     assert sent(box) == [(journals.INVITATION, SCRIPT.read_text())] * 2
 
 
 def test_a_sandbox_made_too_early_gets_none_of_it(box, home):
     (home / ".local/state/ogun/sandboxes/box.json").write_text('{"mounts": []}')
     journals.turn(True)
-    session.upkeep("box", "", existed=True)
+    session.upkeep("box", "", "", existed=True)
     assert sent(box) == [] and "`journal`" not in guide.text("box")
 
 
 def test_a_file_in_the_config_folder_replaces_the_invitation(box, home):
     (home / ".config/ogun/journal.md").write_text("Write if you like.\n")
-    session.upkeep("box", "", existed=True)
+    session.upkeep("box", "", "", existed=True)
     assert sent(box)[0][0] == "Write if you like."
 
 

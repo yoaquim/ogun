@@ -69,7 +69,8 @@ def up(argv: list[str]) -> int:
     log.step(f"{name} · token owner: {org} ({org_src})")
     github.warnings()
     if exists:
-        if not attach_existing(name, d, workspaces.folder(name, listing or ""), explicit_name, o, org):
+        ws, at = workspaces.folder(name, listing or ""), workspaces.inside(name, listing or "")
+        if not attach_existing(name, d, ws, at, explicit_name, o, org):
             return 1
     elif not create_new(name, org, d, token_item, o["appa"]):
         return 1
@@ -140,8 +141,9 @@ def owner(d: str, org_opt: str, item_opt: str) -> tuple[str, str]:
     return org, github.org_source(d, org)
 
 
-def attach_existing(name: str, d: str, ws: str, explicit_name: bool, o: dict, org: str) -> bool:
-    """The checks and upkeep before attaching to a sandbox that exists, each refusal said."""
+def attach_existing(name: str, d: str, ws: str, at: str, explicit_name: bool, o: dict, org: str) -> bool:
+    """The checks and upkeep before attaching to a sandbox that exists, each refusal said.
+    ws: its folder on the Mac; at: its checkout inside."""
     from ogun.net import baseline
     from ogun.sandbox import base, create, facts, session
     from ogun.secrets import github, grants
@@ -169,7 +171,7 @@ def attach_existing(name: str, d: str, ws: str, explicit_name: bool, o: dict, or
     elif not github.token_refresh(name, o["sync"], ws):
         return False
     # attach may run from anywhere: its own workspace, not this folder
-    if o["sync"] and not (create.skills() and base.setup(name, ws) and session.https_remotes(name, ws)):
+    if o["sync"] and not (create.skills() and base.setup(name, ws) and session.https_remotes(name, at)):
         return False
     # grants its create never applied (it stopped early), or declared since
     grants.catch_up(name, ws)

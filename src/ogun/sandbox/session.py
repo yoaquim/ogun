@@ -120,8 +120,9 @@ def journal(sb: str) -> bool:
     return p.returncode == 0
 
 
-def upkeep(sb: str, ws: str, existed: bool) -> None:
-    """What every attach refreshes before the session: the exchange folders, og's
+def upkeep(sb: str, ws: str, at: str, existed: bool) -> None:
+    """What every attach refreshes before the session (ws: its folder on the Mac, which the
+    registry goes by; at: its checkout inside): the exchange folders, og's
     guide for the agent, your files (homefiles), the provision command (what it sets up may
     have changed since its create), ssh after copied files, the remotes a restart put back, its push rules and egress as the registry says now, the
     docker relay, og ship's script, the journal command, and, on a sandbox that was already there, its MCP logins. Each
@@ -139,8 +140,9 @@ def upkeep(sb: str, ws: str, existed: bool) -> None:
                  "to set it up again, run:", fix=log.cmd(f"og {sb} --sync"))
     if homefiles.over_ssh(sent):   # not at every attach: it takes the keys away and puts them back, and another session may be using them
         base.ssh_keys(sb)
+    if at:
+        https_remotes(sb, at, say=False)
     if ws:
-        https_remotes(sb, ws, say=False)
         pushrules.push_rules(sb, ws, say=False, quiet=True)   # again: a remote added since gets its rule
         egress.egress_sync(sb, ws)
     relay = docker_relay(sb)
@@ -170,19 +172,21 @@ def guard(cmd: str) -> bool:
     return False
 
 
-def start(sb: str, ws: str, cmd: str) -> int:
-    """The session: clappa in the workspace where OpenAPPA protects the sandbox
+def start(sb: str, ws: str, at: str, cmd: str) -> int:
+    """The session, in the checkout: clappa where OpenAPPA protects the sandbox
     (checked first, or no session), plain claude everywhere else. Its exit
     status, or 1 when it didn't start."""
     if sb in sandboxes.protected():
-        if not appa.ensure(sb, ws, cmd):
+        if not appa.ensure(sb, ws, at, cmd):
             return 1
         with sbx.foreground():
-            rc = sbx.run("exec", "-it", sb, "bash", "-lc", 'cd "$1" 2>/dev/null; exec "$HOME/.local/bin/clappa"', "_", ws,
+            rc = sbx.run("exec", "-it", sb, "bash", "-lc", 'cd "$1" 2>/dev/null; exec "$HOME/.local/bin/clappa"', "_", at,
                          show=True).returncode
     else:
+        # sbx starts it in the workspace, which is empty when the repo is cloned elsewhere inside
+        where = ["--workdir", at] if at != ws else []
         with sbx.foreground():
-            rc = sbx.run("run", "--name", sb, "claude", show=True).returncode
+            rc = sbx.run("run", "--name", sb, *where, "claude", show=True).returncode
     return rc
 
 
@@ -208,11 +212,11 @@ def attach(args: list[str]) -> int:
     if found is None:
         return 1
     sb = args[0]
-    ws = workspaces.folder(sb, found.text)
-    upkeep(sb, ws, True)
+    ws, at = workspaces.folder(sb, found.text), workspaces.inside(sb, found.text)
+    upkeep(sb, ws, at, True)
     if not guard("attach"):
         return 1
-    return start(sb, ws, "attach")
+    return start(sb, ws, at, "attach")
 
 
 def session(sb: str, existed: bool, rm_after: bool) -> int:
@@ -220,9 +224,9 @@ def session(sb: str, existed: bool, rm_after: bool) -> int:
     upkeep and session as og attach, then --rm. Its default-rules check already
     ran (an existing sandbox) or the create applied the baseline."""
     listing = sbx.ls()
-    ws = workspaces.folder(sb, listing or "")
-    upkeep(sb, ws, existed)
-    rc = start(sb, ws, "")
+    ws, at = workspaces.folder(sb, listing or ""), workspaces.inside(sb, listing or "")
+    upkeep(sb, ws, at, existed)
+    rc = start(sb, ws, at, "")
     if rm_after:
         remove_after(sb)
     return rc

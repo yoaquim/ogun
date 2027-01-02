@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from conftest import use_profile, with_header
-from ogun.core import records, settings
+from ogun.core import records, settings, workspaces
 from ogun.exchange import folders
 from ogun.sandbox import choose, create, envfile, facts, init
 
@@ -661,6 +661,132 @@ def test_the_record_tells_a_sandbox_with_openappa_from_one_without(recipes, stub
     assert facts.has_appa("ap-on") and not facts.has_appa("ap-off") and not facts.has_appa("nope")
 
 
+# ── a repo with a remote: cloned inside, none of its folder on the Mac mounted ──
+
+URL, AT = "https://github.com/octocat/app.git", "/home/agent/Projects/plain"
+
+
+def cloning(recipes, stub, name="cl", rel="personal/plain", url=URL, **knobs):
+    """A create of a repo with a remote, its one commit there too."""
+    d = recipes / "Projects" / rel
+    subprocess.run(["git", "init", "-q", str(d)], check=True)
+    for a in (["commit", "-q", "--allow-empty", "-m", "i"], ["remote", "add", "origin", url],
+              ["update-ref", "refs/remotes/origin/main", "HEAD"]):
+        subprocess.run(["git", "-C", str(d), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *a], check=True)
+    return made(recipes, stub, "home", rel, name=name, images=("ogun-home",), **knobs)
+
+
+def at(calls, text) -> int:
+    return next(i for i, c in enumerate(calls) if text in " ".join(c))
+
+
+def test_sbx_gets_an_empty_folder_as_the_workspace_and_nothing_of_the_repos(recipes, stub, monkeypatch):
+    seen = {}
+    from ogun.core import sbx
+    real = sbx.run
+
+    def look(*args, **kw):
+        if args[:2] == ("env", "create"):
+            seen["yaml"] = Path(args[2]).read_text()
+            seen["in it"] = list(Path(rec_ws(seen["yaml"])).iterdir())
+        return real(*args, **kw)
+
+    def rec_ws(y):
+        return re.search(r'^workspace:\n  path: "(.*)"$', y, re.M).group(1)
+
+    monkeypatch.setattr(sbx, "run", look)
+    ok, d, _ = cloning(recipes, stub)
+    assert ok and rec_ws(seen["yaml"]) == rec("cl")["empty"] and seen["in it"] == []
+    assert str(d) not in seen["yaml"] and "clone: true" not in seen["yaml"]
+    # nor is anything of og's left in the repo
+    assert sorted(x.name for x in d.iterdir()) == [".git"] and ".sbxenv" not in (d / ".git/info/exclude").read_text()
+
+
+def test_its_record_has_the_macs_folder_the_remote_and_where_the_clone_is(recipes, stub):
+    ok, d, _ = cloning(recipes, stub)
+    assert ok and rec("cl")["workspace"] == str(d)
+    assert rec("cl")["clones"] == [{"folder": str(d), "remote": URL, "path": AT}]
+
+
+def test_the_clone_follows_the_token_and_egress_and_comes_before_what_needs_a_checkout(recipes, stub):
+    ok, _, calls = cloning(recipes, stub, appa=True)
+    assert ok
+    clone = at(calls, f"clone-repo.sh {AT} origin {URL}")
+    for before in ("secret set -f github", "--path /octocat/app.git/git-receive-pack"):
+        assert at(calls, before) < clone, before
+    for after in ("provision.sh --all", f"activate.sh {appa_v()} {AT}"):
+        assert clone < at(calls, after), after
+    assert len([c for c in calls if c[:4] == ["secret", "set", "-f", "github"]]) == 1
+
+
+def test_secret_grants_are_in_before_the_clone(recipes, stub, monkeypatch):
+    from ogun.secrets import approval, grants
+    ran = []
+    monkeypatch.setattr(approval, "approved", lambda d: ["g"])
+    monkeypatch.setattr(grants, "give", lambda sb, want: ran.append(want) or True)
+    monkeypatch.setattr("ogun.sandbox.clone.clone", lambda sb, src: ran.append("clone") or True)
+    assert cloning(recipes, stub)[0] and ran == [["g"], "clone"]
+
+
+@pytest.mark.parametrize(("knobs", "says"), [({"clone_fail": True}, "couldn't clone"), ({"op_fail": True}, "1Password returned no token")])
+def test_one_that_cant_be_cloned_is_removed_with_its_record_and_its_empty_folder(recipes, stub, capfd, knobs, says):
+    ok, _, calls = cloning(recipes, stub, **knobs)
+    assert not ok and [c for c in calls if c[:2] == ["rm", "cl"]] and rec("cl") is None
+    assert list(workspaces.empties().iterdir()) == [] and says in "".join(capfd.readouterr())
+    assert not has(calls, "provision.sh")
+
+
+def test_a_create_sbx_refuses_leaves_no_empty_folder(recipes, stub):
+    assert not cloning(recipes, stub, create_fail=True)[0]
+    assert list(workspaces.empties().iterdir()) == []
+
+
+def test_one_removed_outside_og_leaves_an_empty_folder_the_next_of_its_name_clears(recipes, stub):
+    assert cloning(recipes, stub)[0]
+    old = rec("cl")["empty"]
+    assert made(recipes, stub, "home", name="cl", images=("ogun-home",))[0]
+    assert rec("cl")["empty"] != old and [x for x in workspaces.empties().iterdir() if x.is_dir()] == [Path(rec("cl")["empty"])]
+
+
+def test_commits_no_remote_has_are_warned_of_and_the_create_goes_on(recipes, stub, capfd):
+    assert cloning(recipes, stub, name="a")[0]
+    assert "on no remote" not in "".join(capfd.readouterr())
+    d = recipes / "Projects/personal/plain"
+    subprocess.run(["git", "-C", str(d), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q",
+                    "--allow-empty", "-m", "two"], check=True)
+    assert made(recipes, stub, "home", name="b", images=("ogun-home",))[0]
+    assert "1 commit here is on no remote" in "".join(capfd.readouterr())
+
+
+def test_a_marketplace_that_is_the_repo_itself_isnt_mounted_and_that_is_said(recipes, stub, capfd):
+    d = recipes / "Projects/initech/plugins"
+    (d / ".claude-plugin").mkdir(parents=True)
+    (d / ".claude-plugin/marketplace.json").write_text('{"name":"initech-kit"}')
+    use_profile(recipes, "work")
+    mkt, _ = envfile.mount_plan(str(d), [], "", mounted=False)
+    assert mkt == [] and "is this repo, which is cloned inside" in "".join(capfd.readouterr())
+
+
+def test_a_link_to_the_repos_folder_isnt_made_inside_where_the_folder_isnt(recipes, monkeypatch):
+    d = recipes / "Projects/personal/plain"
+    (recipes / "link").symlink_to(d)
+    monkeypatch.setenv("OG_HOST_RO_MOUNTS", "~/link")
+    assert envfile.mount_plan(str(d), [], "")[1] == [(str(recipes / "link"), str(d))]
+    # named in host_ro_mounts, it is mounted read-only as asked, clone or not
+    assert str(d) in [m for _, m in envfile.host_mounts("/empty")]
+
+
+def test_a_private_repo_is_asked_about_from_its_clone(recipes, stub, capfd):
+    ok, _, calls = cloning(recipes, stub, origin=URL, private="true")
+    assert ok and has(calls, f"git -C {AT} remote get-url origin") and "NO OPENAPPA" in "".join(capfd.readouterr())
+
+
+def test_a_repo_with_no_remote_is_mounted_as_before(recipes, stub):
+    ok, d, calls = made(recipes, stub, "home", name="nr", images=("ogun-home",))
+    assert ok and f'  path: "{d}"' in yaml(d) and "  clone: true" in yaml(d) and not has(calls, "clone-repo.sh")
+    assert "empty" not in rec("nr") and "clones" not in rec("nr")
+
+
 # ── a create's parts, each on its own ──
 
 @pytest.mark.parametrize(("name", "says"), [
@@ -739,7 +865,7 @@ def appa_parts(monkeypatch):
     state = {"token": True, "install": True, "activate": True, "record": True, "removed": []}
     monkeypatch.setattr(github, "set_token", lambda name, org, item: state["token"])
     monkeypatch.setattr(appa, "install", lambda name: state["install"])
-    monkeypatch.setattr(appa, "activate", lambda name, d, rel: state["activate"])
+    monkeypatch.setattr(appa, "activate", lambda *a: state["activate"])
     monkeypatch.setattr(facts, "record_appa", lambda name: state["record"])
     monkeypatch.setattr(create, "fail_removed", lambda name: state["removed"].append(name))
     return state
@@ -873,7 +999,7 @@ def linked_clone(recipes):
 def test_a_marketplace_whose_path_is_a_link_is_mounted_at_its_real_path(recipes, linked_clone, monkeypatch):
     monkeypatch.setenv("OG_HOST_RO_MOUNTS", "")
     use_profile(recipes, "work")
-    mkt, links = create.mount_plan(str(recipes / "Projects/personal/plain"), [], "")
+    mkt, links = envfile.mount_plan(str(recipes / "Projects/personal/plain"), [], "")
     assert mkt == [str(linked_clone)]
     assert links == [(str(recipes / "Projects/initech/plugins"), str(linked_clone))]
 
@@ -905,14 +1031,14 @@ def test_a_linked_mount_another_rule_already_mounts_keeps_its_link(recipes, monk
     (recipes / "work-alias").symlink_to(d)
     monkeypatch.setenv("OG_HOST_RO_MOUNTS", "~/work-alias")
     use_profile(recipes, "home")
-    _, links = create.mount_plan(str(d), [], "")
+    _, links = envfile.mount_plan(str(d), [], "")
     assert links == [(str(recipes / "work-alias"), str(d))] and envfile.host_mounts(str(d)) == []
 
 
 def test_a_linked_marketplace_inside_a_related_checkout_keeps_its_link(recipes, linked_clone, monkeypatch):
     monkeypatch.setenv("OG_HOST_RO_MOUNTS", "")
     use_profile(recipes, "work")
-    mkt, links = create.mount_plan(str(recipes / "Projects/personal/plain"), [str(linked_clone)], "")
+    mkt, links = envfile.mount_plan(str(recipes / "Projects/personal/plain"), [str(linked_clone)], "")
     assert mkt == [] and links == [(str(recipes / "Projects/initech/plugins"), str(linked_clone))]
 
 
@@ -921,5 +1047,5 @@ def test_a_linked_folders_link_comes_before_one_below_it_whatever_the_settings_o
     (recipes / "sandbox-setup").symlink_to(recipes / "dotfiles/claude")
     monkeypatch.setenv("OG_HOST_RO_MOUNTS", "~/sandbox-setup/skills:~/sandbox-setup")
     use_profile(recipes, "home")
-    _, links = create.mount_plan(str(recipes / "Projects/personal/plain"), [], "")
+    _, links = envfile.mount_plan(str(recipes / "Projects/personal/plain"), [], "")
     assert [a for a, _ in links] == [str(recipes / "sandbox-setup"), str(recipes / "sandbox-setup/skills")]

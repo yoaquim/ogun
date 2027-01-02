@@ -138,8 +138,9 @@ def private(d: str) -> list[str]:
     return out
 
 
-def activate(sb: str, ws: str, related: list[str] | None = None) -> bool:
-    """OpenAPPA turned on inside the sandbox (activate.sh): the read-only mounts
+def activate(sb: str, ws: str, at: str, related: list[str] | None = None) -> bool:
+    """OpenAPPA turned on inside the sandbox (activate.sh) for its checkout at `at`, ws being
+    its folder on the Mac, which the registry goes by: the read-only mounts
     (related: the create's own list; otherwise the registry's now) count as
     private too, and so do the registry's other private places."""
     from ogun.core import registry
@@ -150,20 +151,20 @@ def activate(sb: str, ws: str, related: list[str] | None = None) -> bool:
         for p in places:
             log.note(p)
     priv = [x for p in places for x in ("--private", p)]
-    p = script(sb, "activate.sh", lock("version"), ws, *priv, *ro, wait="turning OpenAPPA on")
+    p = script(sb, "activate.sh", lock("version"), at, *priv, *ro, wait="turning OpenAPPA on")
     if p.returncode:
         sbx.said(p)
     return p.returncode == 0
 
 
-def ensure(sb: str, ws: str, cmd: str) -> bool:
+def ensure(sb: str, ws: str, at: str, cmd: str) -> bool:
     """Before a protected session: OpenAPPA's hooks in place and its runtime up
     (ensure.sh), or no session. One with OpenAPPA installed but not on (exit 3)
     is turned on first; activate.sh ends with ensure.sh."""
     p = script(sb, "ensure.sh", wait="checking OpenAPPA")
     if p.returncode == 3:
         log.step(f"turning OpenAPPA on in '{sb}' (created before protection)")
-        if ws and activate(sb, ws):
+        if ws and at and activate(sb, ws, at):
             return True
         log.err(f"{'og ' + cmd if cmd else 'og'}: not starting '{sb}' unprotected: OpenAPPA couldn't be turned on. To start over, remove it, "
                 f"then create it again with og --appa:", fix=log.cmd(f"og rm {sb}"))

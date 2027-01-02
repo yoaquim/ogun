@@ -7,7 +7,7 @@ import sys
 
 from ogun.core import boxes, log, naming, paths, records, sbx, workspaces
 from ogun.exchange import folders, journals
-from ogun.sandbox import sandboxes
+from ogun.sandbox import clone, sandboxes
 
 PROBE = paths.SCRIPTS / "unsafe-probe.sh"
 
@@ -17,6 +17,7 @@ def _record_rm(name: str) -> None:
     the sandbox is gone, nor does a note of an earlier og's not folded into it."""
     if not naming.name_chars(name):
         return
+    clone.drop_empty(name)   # its empty folder, which only the record names
     try:
         for f in records.remove(name):
             log.file("removed", f)
@@ -74,10 +75,10 @@ def rm_clean(name: str, known_gone: bool = False) -> bool:
 def unsafe(name: str, listing: str, mode: str = "", timeout: float | None = None) -> subprocess.CompletedProcess:
     """The check for unsaved work (unsafe-probe.sh), run inside the sandbox: its
     lines are the reasons to keep it, none when nothing would be lost. It is told the
-    sandbox's own workspace, from sbx's listing: og may have mounted it from outside
+    sandbox's own checkout, its clone or the folder sbx lists: og may have mounted it from outside
     the places the check looks by default, and work there must never be missed. Where the
     listed path may be cut short, the check looks in each folder it could be."""
-    ws = workspaces.folder(name, listing)
+    ws = workspaces.inside(name, listing)
     if not ws:
         return subprocess.CompletedProcess([], 0, f"sbx ls gives no workspace for {name}, so work there can't be checked\n", "")
     return sbx.run("exec", name, "bash", "-lc", PROBE.read_text(), "_", "--root", ws,
@@ -154,7 +155,10 @@ def _refused(name: str) -> bool:
             fix=log.cmd(f"og rm {name} --force"))
     for line in why:
         log.note(line, err=True)
-    log.note(f"to fetch its commits on the host: {log.cmd(f'git fetch sandbox-{name}')}", err=True)
+    if (records.read_record(name) or {}).get("clones"):   # sbx serves only a folder it cloned itself
+        log.note(f"to push its commits from inside: {log.cmd(f'og sh {name}')}", err=True)
+    else:
+        log.note(f"to fetch its commits on the host: {log.cmd(f'git fetch sandbox-{name}')}", err=True)
     return True
 
 
