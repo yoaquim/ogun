@@ -64,7 +64,7 @@ def install(sb: str, cmd: str = "") -> bool:
 
 # ── turning it on, and checking it before a session ──
 
-BUNDLE = ("activate.sh", "ensure.sh", "policy.py")   # activate.sh runs the other two beside it
+BUNDLE = ("activate.sh", "ensure.sh", "policy.py", "skills.sh")   # activate.sh runs the others beside it
 
 
 def bundle() -> str:

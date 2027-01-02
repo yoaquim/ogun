@@ -16,6 +16,9 @@ fail() { echo "ensure: $*" >&2; exit 1; }
 
 [[ -f "$HOME/.config/ogun/appa" ]] || { echo "ensure: OpenAPPA is installed here but was never turned on" >&2; exit 3; }
 
+# a stop undid the mount; the skill is help for the agent, not protection, so a failure doesn't stop the session
+"$(dirname "${BASH_SOURCE[0]}")/skills.sh" || echo "ensure: couldn't make ~/.claude/skills writable, so OpenAPPA's own skill isn't there" >&2
+
 [[ -s "$data/ogun-hooks.json" ]] || fail "no saved OpenAPPA hooks ($data/ogun-hooks.json)"
 # each saved entry not already in its event's list goes back at its end; the rest stays as written
 s=$HOME/.claude/settings.json
