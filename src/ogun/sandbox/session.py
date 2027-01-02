@@ -6,7 +6,7 @@ steps through session()."""
 from pathlib import Path
 
 from ogun import mcp
-from ogun.core import boxes, config, log, paths, sbx, settings
+from ogun.core import boxes, config, log, paths, sbx, settings, workspaces
 from ogun.exchange import folders, journals, scan
 from ogun.net import baseline, egress, pushrules
 from ogun.sandbox import appa, base, guide, homefiles, remove, sandboxes
@@ -208,7 +208,7 @@ def attach(args: list[str]) -> int:
     if found is None:
         return 1
     sb = args[0]
-    ws = sbx.workspace(sb, found.text)
+    ws = workspaces.folder(sb, found.text)
     upkeep(sb, ws, True)
     if not guard("attach"):
         return 1
@@ -220,7 +220,7 @@ def session(sb: str, existed: bool, rm_after: bool) -> int:
     upkeep and session as og attach, then --rm. Its default-rules check already
     ran (an existing sandbox) or the create applied the baseline."""
     listing = sbx.ls()
-    ws = sbx.workspace(sb, listing or "")
+    ws = workspaces.folder(sb, listing or "")
     upkeep(sb, ws, existed)
     rc = start(sb, ws, "")
     if rm_after:

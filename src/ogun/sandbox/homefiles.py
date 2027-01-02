@@ -5,7 +5,6 @@ mounted, so a sandbox holds the files named for it and nothing that sits beside 
 What's sent is the bytes og checked, read once: the folder may be in a repo some sandbox
 can write to, so a file is never read again after its check."""
 
-import glob
 import io
 import os
 import shutil
@@ -17,7 +16,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import NamedTuple
 
-from ogun.core import config, log, paths, records, sbx, settings
+from ogun.core import config, log, paths, records, sbx, settings, workspaces
 from ogun.secrets import sshkeys
 
 SCRIPT = "copy-files.sh"
@@ -179,17 +178,6 @@ def over_ssh(sent: Iterable[str]) -> bool:
     return any(x == GIT_CONFIG or x.startswith(SSH) for x in sent)
 
 
-def workspace(ws: str, sb: str) -> str:
-    """ws whole, "" when og can't tell: sbx.workspace cuts a path short at a space, which the
-    record of sandbox sb settles. With no record, a folder ws could be cut from leaves it open."""
-    if not sb:
-        return ws
-    whole = (records.read_record(sb) or {}).get("workspace")
-    if isinstance(whole, str) and (whole == ws or (ws and whole.startswith(ws + " "))):
-        return whole
-    return "" if any(os.path.isdir(d) for d in glob.glob(glob.escape(ws) + " *")) else ws
-
-
 def _not_kept(files: Found) -> Found:
     """The files without any that would replace what og and OpenAPPA keep there, each said."""
     out = {}
@@ -211,7 +199,7 @@ def plan(ws: str, sb: str = "") -> dict[str, File]:
         raise Refused(f"{_name(f)} is a link to nothing, or to somewhere og may not look")
     if not f.is_dir():
         raise Refused(f"{_name(f)} isn't a folder")
-    ws = workspace(ws, sb)
+    ws = workspaces.whole(sb, ws) if sb else ws
     if not os.path.isdir(ws):   # all/ alone would put everyone's file over the repo's own
         raise Refused("og can't tell which repo this sandbox is for, so not which files it gets")
     root = os.path.realpath(f)

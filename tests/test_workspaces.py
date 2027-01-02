@@ -1,0 +1,56 @@
+"""workspaces: the folder a sandbox is for, whole. `sbx ls`, read at its spaces, cuts a path
+at the first one; og's record of the sandbox has all of it, and every command reads it there."""
+
+import re
+
+import pytest
+
+from ogun.core import records, workspaces
+from ogun.net import policy
+from test_layout import SRC
+
+
+def listing(ws) -> str:
+    return f"SANDBOX  AGENT  STATUS  WORKSPACE\nbox  claude  running  {ws}\n"
+
+
+def record(ws) -> None:
+    records.create("box", {"version": 1, "sandbox": "box", "workspace": str(ws)})
+
+
+def test_a_path_with_a_space_comes_whole_from_the_record(home):
+    record("/x/My Project")
+    assert workspaces.folder("box", listing("/x/My Project")) == "/x/My Project"
+
+
+@pytest.mark.parametrize("recorded", [None, "/x/other", "/x/Mybook"], ids=["no record", "another folder's", "one that only starts alike"])
+def test_a_record_that_doesnt_fit_the_list_is_not_believed(home, recorded):
+    if recorded:
+        record(recorded)
+    assert workspaces.folder("box", listing("/x/My")) == "/x/My"
+
+
+def test_one_sbx_doesnt_list_or_lists_with_no_folder_has_none(home):
+    record("/x/My Project")
+    assert workspaces.folder("gone", listing("/x/My Project")) == "" and workspaces.folder("box", "box  claude  running  -\n") == ""
+
+
+def test_with_no_record_the_listed_path_is_used_and_whole_says_it_may_be_cut(home):
+    """Most commands go on with the best known path; one that would do harm with a wrong one
+    (the files copied in) asks whole() and stops."""
+    (home / "proj copy").mkdir()
+    ws = str(home / "proj")
+    assert workspaces.folder("box", listing(ws)) == ws and workspaces.whole("box", ws) == ""
+    record(ws)
+    assert workspaces.whole("box", ws) == ws
+
+
+def test_og_policy_sets_the_rules_of_the_whole_folder(home):
+    record("/x/My Project")
+    assert policy.sandboxes(listing("/x/My Project")) == [("box", "/x/My Project")]
+
+
+def test_no_command_reads_the_cut_path_itself():
+    """Only a template build may: its sandbox has no record, and it only compares the path."""
+    reads = {str(f.relative_to(SRC)) for f in SRC.rglob("*.py") if re.search(r"\bsbx\.workspace\(", f.read_text())}
+    assert reads == {"core/workspaces.py", "sandbox/template.py"}

@@ -53,7 +53,7 @@ def as_json(listing: str) -> list[dict]:
 class Listed(dict):
     """The sandboxes sbx lists, in its order, each name with its status as a
     word ("running", "stopped", "starting"); .text is the table itself, for
-    what else a row holds (sbx.workspace)."""
+    what else a row holds (workspaces.folder)."""
 
     def __init__(self, text: str):
         super().__init__((s["sandbox"], s["status"].lower()) for s in as_json(text))

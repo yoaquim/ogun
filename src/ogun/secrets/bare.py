@@ -11,7 +11,7 @@ import re
 import subprocess
 import sys
 
-from ogun.core import log, paths, sbx
+from ogun.core import log, paths, sbx, workspaces
 
 
 def dir_name(d: str) -> str:
@@ -69,7 +69,7 @@ def up(argv: list[str]) -> int:
     log.step(f"{name} · token owner: {org} ({org_src})")
     github.warnings()
     if exists:
-        if not attach_existing(name, d, sbx.workspace(name, listing or ""), explicit_name, o, org):
+        if not attach_existing(name, d, workspaces.folder(name, listing or ""), explicit_name, o, org):
             return 1
     elif not create_new(name, org, d, token_item, o["appa"]):
         return 1

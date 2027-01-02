@@ -9,7 +9,7 @@ import os
 import re
 import sys
 
-from ogun.core import boxes, config, log, paths, sbx
+from ogun.core import boxes, config, log, paths, sbx, workspaces
 from ogun.sandbox import sandboxes
 
 MCP_USAGE = "[ls [--json] | add <server> [--url <url>] [--repo <folder> | --all] | auth <server> | auth --all | load <name>]"
@@ -203,7 +203,7 @@ def reload_users(server: str, where: str | None = None) -> tuple[list[str], list
         return None
     done, failed = [], []
     for n in sbs.running():
-        ws = sbx.workspace(n, sbs.text)
+        ws = workspaces.folder(n, sbs.text)
         if not ws or (where and paths.real(ws) != where) or server not in servers(ws, quiet=True):
             continue
         (done if load_into(server, n) else failed).append(n)
@@ -330,7 +330,7 @@ def _load_one(name: str) -> int:
     if sbs[name] != "running":
         log.err(f"og mcp: {name} isn't running; attaching starts it and loads its servers again:", fix=log.cmd(f"og {name}"))
         return 1
-    ws = sbx.workspace(name, sbs.text)
+    ws = workspaces.folder(name, sbs.text)
     if not ws:
         log.err(f"og mcp: can't tell which folder {name} works in, so not which servers it gets")
         return 1
