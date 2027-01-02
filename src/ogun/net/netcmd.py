@@ -82,8 +82,13 @@ def _remove(scope: list[str], who: str, hosts: list[str], repos: list[str]) -> i
         hn = h.lower().removesuffix(":443")
         # the host's own rules: over the whole site, never one narrowed to a path
         # (removing github.com leaves the pushes, the clone rule, LFS)
-        mine = [r for r in rules if r["scope"] == want and not ruletable.narrows(r["path"])
-                and any(x.lower().removesuffix(":443") == hn for x in r["res"])]
+        there = [r for r in rules if r["scope"] == want and not ruletable.narrows(r["path"])
+                 and any(x.lower().removesuffix(":443") == hn for x in r["res"])]
+        mine = [r for r in there if not ruletable.sbxs_own(r)]
+        if there and not mine:
+            log.err(f"og net: {h} is one sbx itself gives {where} with its kit, for its agent — no rule of yours to remove")
+            rc = 1
+            continue
         if not mine:
             log.err(f"og net: no rule for {h} on {where} to remove — to see them:", fix=log.cmd(f"og net {who}"))
             rc = 1

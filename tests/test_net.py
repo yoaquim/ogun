@@ -532,6 +532,22 @@ def rm_id(id_) -> list[str]:
     return ["policy", "rm", "network", "--id", id_, "--sandbox", "box", "--force"]
 
 
+BOX_KIT = f"{LS_HEAD}\nkit  provisioned  sandbox:box  -  p0  kit:box  id0  network  -  -  allow  tcp  api.claude.com:443\n"
+
+
+def test_a_reading_only_grant_on_a_host_the_kit_gives_is_set_and_says_it_has_no_effect(web, capfd):
+    ok, calls = sync(web, [{"hosts": ["api.claude.com"]}], rules=BOX_KIT)
+    assert ok and allowed(calls, "api.claude.com", "--method", "GET,HEAD") and recorded(web, "api.claude.com", False)
+    assert "api.claude.com is one sbx itself gives box in full, so reading only has no effect" in capfd.readouterr().err
+
+
+def test_a_grant_dropped_on_a_host_the_kit_also_gives_takes_ogs_rule_never_the_kits(web):
+    rules = BOX_KIT + "local  added  sandbox:box  -  p1  -  id1  http  GET,HEAD  /**  allow  -  api.claude.com\n"
+    ok, calls = sync(web, [], rec=reg_rec(("api.claude.com", False)), rules=rules)
+    assert ok and [c for c in calls if c[:2] == ["policy", "rm"]] == [rm_id("id1")] and no_allow(calls)
+    assert not egress_rec(web)
+
+
 def test_a_grant_without_write_is_allowed_for_that_sandbox_reading_only_and_recorded(web):
     ok, calls = sync(web, [{"hosts": ["api.example.com"], "for": "the API"}])
     assert ok and allowed(calls, "api.example.com", "--method", "GET,HEAD") and recorded(web, "api.example.com", False)
@@ -894,6 +910,34 @@ def test_read_only_on_a_host_sbxs_kit_gives_the_sandbox_is_set_and_says_it_has_n
     assert code == 0 and ["policy", "allow", "network", "--sandbox", "cub", "claude.com", "--method", "GET,HEAD"] in acted(s)
     assert "claude.com is one sbx itself gives cub in full, so reading only has no effect" in out + err
     assert "--rm" not in out + err
+
+
+@pytest.mark.parametrize(("typed", "says"), [
+    ("*.anthropic.com", "*.anthropic.com covers api.anthropic.com, which sbx itself gives cub in full, so reading only has no effect there"),
+    ("https://claude.com", "https://claude.com is one sbx itself gives cub in full, so reading only has no effect"),
+    ("CLAUDE.com:443", "CLAUDE.com:443 is one sbx itself gives cub in full, so reading only has no effect"),
+])
+def test_a_pattern_or_another_spelling_over_a_kits_host_is_set_and_gets_the_note_too(og, cub, typed, says):
+    s = cub(rules=KIT)
+    code, out, err = og("net", "cub", typed, "--read-only")
+    assert code == 0 and ["policy", "allow", "network", "--sandbox", "cub", typed, "--method", "GET,HEAD"] in acted(s)
+    assert says in out + err and "--rm" not in out + err
+
+
+KIT_AND_OWN = KIT + "local  added  sandbox:cub  -  p2  -  id1  http  GET,HEAD  /**  allow  -  claude.com\n"
+
+
+def test_rm_of_a_host_the_kit_also_gives_removes_the_rule_you_set_never_the_kits(og, cub):
+    s = cub(rules=KIT_AND_OWN)
+    assert og("net", "cub", "claude.com", "--rm")[0] == 0
+    assert [c for c in acted(s) if c[:2] == ["policy", "rm"]] == [["policy", "rm", "network", "--id", "id1", "--sandbox", "cub", "--force"]]
+    assert not [c for c in acted(s) if c[:2] == ["policy", "allow"]]
+
+
+def test_rm_of_a_host_only_the_kit_gives_removes_nothing_and_says_whose_it_is(og, cub):
+    s = cub(rules=KIT)
+    code, _, err = og("net", "cub", "claude.com", "--rm")
+    assert code == 1 and acted(s) == [] and "sbx itself gives cub" in err
 
 
 def test_hosts_typed_with_commas_are_each_checked_as_one_typed_apart(og, cub):

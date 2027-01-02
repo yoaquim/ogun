@@ -136,7 +136,7 @@ def rule_notes(kind: str, sb: str, hosts: list[str]) -> bool:
     if rules is None:
         log.warn(f"  {log.WARNING} couldn't read sbx's rules, so whether another rule undercuts {', '.join(hosts)} wasn't checked", err=True)
         return False
-    rows = [(r["scope"], res, r["via"] == "provisioned") for r in rules
+    rows = [(r["scope"], res, sbxs_own(r)) for r in rules
             if (r["decision"] == "deny" if kind == "blocked" else r["type"] == "network" and r["decision"] == "allow")
             for res in r["res"]]
     for h in hosts:
@@ -146,18 +146,30 @@ def rule_notes(kind: str, sb: str, hosts: list[str]) -> bool:
                     continue
             elif not ((sb and scope == f"sandbox:{sb}") or (not sb and scope == "all")):
                 continue
+            if sbxs and kind == "full":
+                # the rule that came with the sandbox's kit: sbx's own, so no removal is named; and
+                # a pattern typed over one of its hosts lets as much through to that host
+                typed, theirs = _name(h), _name(res)
+                if typed == theirs or fnmatch.fnmatchcase(typed, theirs):
+                    log.warn(f"  {log.WARNING} {h} is one sbx itself gives {sb} in full, so reading only has no effect", err=True)
+                elif fnmatch.fnmatchcase(theirs, typed):
+                    log.warn(f"  {log.WARNING} {h} covers {theirs}, which sbx itself gives {sb} in full, so reading only has no effect there",
+                             err=True)
+                continue
             if not _covers(h, res):
                 continue
             rm = rm_cmd("--all" if scope == "all" else sb, res)
-            if sbxs and kind == "full":
-                # the rule that came with the sandbox's kit: sbx's own, so no removal is named
-                log.warn(f"  {log.WARNING} {h} is one sbx itself gives {sb} in full, so reading only has no effect", err=True)
-            elif kind == "blocked":
+            if kind == "blocked":
                 log.warn(f"  {log.WARNING} {h} is also blocked, and a block wins over an allow — to unblock it:", err=True, fix=rm)
             else:
                 log.warn(f"  {log.WARNING} {h} is also allowed for everything{f' for {sb}' if sb else ''}, so reading only has no effect — to leave only reading:",
                          err=True, fix=f"{rm}, then {log.cmd(f'og net {sb or "--all"} {shlex.quote(h)} --read-only')}")
     return True
+
+
+def sbxs_own(r: dict) -> bool:
+    """A rule sbx provisioned with the sandbox's kit (the agent's own hosts): never one og removes."""
+    return r["via"] == "provisioned"
 
 
 # ── og allow ──

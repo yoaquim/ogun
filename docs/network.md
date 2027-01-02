@@ -56,7 +56,8 @@ whole-host allow). sbx lists two types: a host is a `network` rule, a host limit
 method and path (a read-only allow, a push, the clone rule) an `http` rule; `ogun net` reads
 both. `--rm` removes each matching rule by its id (naming the sandbox, for one of its own), with no y/N (typing it is the
 decision), and nothing else: one repo's push is its two rules; `github.com` for one sandbox
-is only its whole-host rule, never the pushes, the clone rule or an LFS allow. When the rule
+is only its whole-host rule, never the pushes, the clone rule or an LFS allow. The rule sbx gives a sandbox with its kit
+(the agent's own hosts) is never removed, by `--rm` or when a repo's registry drops a host. When the rule
 also held other hosts (`ogun allow cub a.com b.com` makes one rule), those are set again as
 they were.
 

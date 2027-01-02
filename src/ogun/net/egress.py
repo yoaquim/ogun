@@ -119,6 +119,7 @@ def remove_gone(sb: str, cmd: str, gone: list[str], want: dict, keep: set[str]) 
         if h in leaving:
             # its allows only: a block on that host is yours, and stays
             mine = [r for r in rules if r["scope"] == f"sandbox:{sb}" and r["decision"] == "allow" and not ruletable.narrows(r["path"])
+                    and not ruletable.sbxs_own(r)
                     and any(x.lower().removesuffix(":443") == h for x in r["res"])]
             for r in mine:
                 if r["id"] not in done:
@@ -151,4 +152,7 @@ def allow_new(sb: str, new: list[str], want: dict, say: bool) -> list[str]:
         if say:
             log.note(what)
         log.record(what)
+    reading = [h for h in new if h not in refused and not want[h]["write"]]
+    if reading:
+        ruletable.rule_notes("full", sb, reading)
     return refused
