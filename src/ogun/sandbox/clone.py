@@ -4,12 +4,11 @@ workspace all the same, so og makes an empty one for each sandbox, in its own st
 
 import os
 import re
-import subprocess
 import tempfile
 from pathlib import Path
 from typing import NamedTuple
 
-from ogun.core import log, paths, records, sbx, workspaces
+from ogun.core import log, paths, records, remotes, sbx, workspaces
 from ogun.sandbox import init
 
 SCRIPT = "clone-repo.sh"
@@ -29,34 +28,16 @@ class Source(NamedTuple):
 
 
 def _reachable(url: str) -> bool:
-    """An address on a server: scheme://… or host:path. A folder on the Mac isn't in the sandbox."""
-    if re.match(r"[A-Za-z][A-Za-z0-9+.-]*://", url):
-        return not url.lower().startswith("file:")
+    """An address on a server git reaches by itself: scheme://… or host:path. A folder on the Mac
+    isn't in the sandbox, nor is the helper any other scheme needs."""
+    if scheme := re.match(r"([A-Za-z][A-Za-z0-9+.-]*)://", url):
+        return scheme[1].lower() in ("https", "http", "ssh", "git")
     return bool(re.match(r"[^/:-][^/:]*:(?!:)", url))
 
 
-def _bare(url: str) -> str:
-    """The address without the user or token an http one may hold: the sandbox would read it."""
-    return re.sub(r"^(https?://)[^/@]*@", r"\1", url, flags=re.I)
-
-
-def _github_alias(url: str) -> str:
-    """An ssh address whose host is a name for GitHub in the Mac's ssh config (one per account,
-    say) as GitHub's own, since the name means nothing inside. Another server's stays as git
-    has it: what its template sets up goes by that."""
-    m = re.fullmatch(r"ssh://(?:[^/@]+@)?([^/:]+)(?::\d+)?/(.+)", url) or re.fullmatch(r"(?:[^/@:]+@)?([^/:@]+):(?!//)(.+)", url)
-    if not m or m[1].lower() == "github.com":
-        return url
-    try:
-        p = subprocess.run(["ssh", "-G", "--", m[1]], capture_output=True, text=True)
-    except OSError:
-        return url
-    host = next((x.split()[-1].lower() for x in p.stdout.splitlines() if x.startswith("hostname ")), "")
-    return f"git@github.com:{m[2].lstrip('/')}" if host in ("github.com", "ssh.github.com") else url
-
-
-def _given(url: str) -> str:
-    return _github_alias(_bare(url))
+def _mac_folder(url: str) -> bool:
+    """A push address that is a folder on the Mac. A word such as no-push isn't one."""
+    return not _reachable(url) and ("/" in url or url.startswith(("~", ".")))
 
 
 def _lines(d: str, *args: str) -> list[str]:
@@ -64,27 +45,44 @@ def _lines(d: str, *args: str) -> list[str]:
     return p.stdout.splitlines() if p.returncode == 0 else []
 
 
+def _remotes(d: str) -> dict[str, list[str]]:
+    """Each remote's addresses as a sandbox is given them, without those sbx adds: for a sandbox
+    with its own clone of this folder, a git daemon on the Mac that runs while it does."""
+    said = {r: [remotes.given(u) for u in _lines(d, "remote", "get-url", "--all", r)] for r in _lines(d, "remote")}
+    return {r: us for r, us in said.items() if not (r.startswith("sandbox-") and us and all(u.startswith("git://") for u in us))}
+
+
 def source(d: str) -> Source | None:
     """What a sandbox for d clones: origin, else its first remote on a server; None with none.
     git gives each address as it uses it, a shorthand in the Mac's own config written out."""
     top = "".join(_lines(d, "rev-parse", "--show-toplevel"))
-    urls = {r: [_given(u) for u in _lines(d, "remote", "get-url", "--all", r) if _reachable(u)] for r in _lines(d, "remote")}
-    urls = {r: us for r, us in urls.items() if us}
+    said = _remotes(d)
+    urls = {r: on for r, us in said.items() if (on := [u for u in us if _reachable(u)])}
     if not top or not urls:
         return None
     main = "origin" if "origin" in urls else next(iter(urls))
     more = [("url", r, u) for r, us in urls.items() for u in (us[1:] if r == main else us)]
-    for r, us in urls.items():
-        push = [_given(u) for u in _lines(d, "remote", "get-url", "--push", "--all", r)]
-        more += [("pushurl", r, u) for u in push if push != us]
+    for r in urls:
+        push = [remotes.given(u) for u in _lines(d, "remote", "get-url", "--push", "--all", r)]
+        if push != said[r]:
+            # one that pushes only to folders keeps them: with none, git would push to its server
+            more += [("pushurl", r, u) for u in [x for x in push if not _mac_folder(x)] or push]
     at = os.path.join(SANDBOX_HOME, os.path.basename(paths.projects().rstrip("/")), os.path.basename(top))
     who = ("".join(_lines(d, "config", "--get", f"user.{k}")) for k in ("name", "email"))
     return Source(main, urls[main][0], at, more, *who)
 
 
+def warn_mounted(d: str) -> None:
+    """A repo with a remote, none of them one to clone from: said, as its folder is mounted after all."""
+    if _remotes(d):
+        log.warn(f"  {log.WARNING} og can't clone this repo's remote inside, so its folder is mounted: files git ignores, "
+                 "like a .env, can be read in the sandbox", err=True)
+
+
 def warn_unpushed(d: str) -> None:
     """Commits on the Mac that no remote has, as last fetched or pushed: a clone won't have them."""
-    n = int("".join(_lines(d, "rev-list", "--count", "HEAD", "--branches", "--not", "--remotes")) or 0)
+    on = [f"--remotes={r}" for r in _remotes(d)]
+    n = int("".join(_lines(d, "rev-list", "--count", "HEAD", "--branches", "--not", *on)) or 0)
     if n:
         it = "it" if n == 1 else "them"
         log.warn(f"  {log.WARNING} {n} commit{' here is' if n == 1 else 's here are'} on no remote, so the sandbox's clone "
@@ -147,6 +145,20 @@ def discard(empty: str) -> None:
         return
     except OSError:
         log.warn(f"  {log.WARNING} kept {log.path(empty)}, the sandbox's empty folder: something was written in it", err=True)
+
+
+def made_on(name: str, empty: str) -> bool:
+    """After a create was stopped: whether sbx made the sandbox all the same, by its empty
+    folder, which no other has. If not, the folder goes; when sbx doesn't say, it stays."""
+    listing = sbx.ls()
+    if listing is None:
+        log.warn(f"  {log.WARNING} sbx ls didn't answer, so '{name}' may have been made; if og ls shows it, remove it:",
+                 fix=log.cmd(f"og rm {name}"), err=True)
+        return False
+    if workspaces.shown(empty, name, listing):
+        return True
+    discard(empty)
+    return False
 
 
 def drop_empty(name: str) -> None:

@@ -14,6 +14,7 @@ from pathlib import Path
 from ogun.core import boxes, config, log, naming, sbx, settings
 from ogun.net import baseline, egress, pushrules
 from ogun.sandbox import appa, choose, clone, envfile, facts, guide, homefiles, template
+from ogun.sandbox.undo import fail_removed, gone_if_stopped, remove_stopped
 
 # ── the create itself ──
 
@@ -113,12 +114,6 @@ def skills() -> bool:
     n = sum(1 for x in store.iterdir() if x.is_dir() and not x.is_symlink())
     log.step(f"skills store: {n} skills")
     return True
-
-
-def fail_removed(name: str) -> None:
-    from ogun.sandbox import remove
-    if not remove.rm_clean(name):
-        log.warn(f"  {log.WARNING} could not remove '{name}'; do it now:", fix=log.cmd(f"og rm {name} --force"))
 
 
 def name_refused(name: str) -> bool:
@@ -238,8 +233,7 @@ def create(name: str, org: str, d: str, kind: str = "session", item: str = "", a
     if not ready(name, d, item):
         return False
     src = clone.source(d)
-    if src:
-        clone.warn_unpushed(d)
+    (clone.warn_unpushed if src else clone.warn_mounted)(d)
     # secret grants: asked about before anything exists, so a "no" leaves no half-made sandbox
     given = approval.approved(d)
     sshkd = sshkeys.keys_dir()
@@ -270,16 +264,18 @@ def create(name: str, org: str, d: str, kind: str = "session", item: str = "", a
         return False
     yaml = envfile.env_yaml(name, ws, box, rel, mkt, sshkd, img, mounted=src is None)
     env = envfile.write(clone.env_file(ws), yaml) if src else envfile.write_env(d, yaml)
-    if env is None or not skills() or not _sbx_made(name, f"{org}, {kind}", env):
+    if env is None or not skills() or not _sbx_made(name, f"{org}, {kind}", env, ws if src else ""):
         clone.discard(ws)
         return False
     # what was decided for it — template, mounts as this create wrote them (another
     # create from the same workspace may write over the file meanwhile), runtime
     # egress; one that could not be written is warned, and fatal only with the repo cloned
     # inside, as nothing else says which repo the sandbox is for
-    clone.drop_empty(name)   # of an earlier sandbox of the name, removed outside og
-    inside = {"empty": ws, "clones": [{"folder": d, "remote": src.url, "path": src.path}]} if src else {}
-    if not facts.record(name, kind, d, decision, yaml, allow_runtime_egress(name, decision), links, inside) and src:
+    with gone_if_stopped(name, bool(src or appa_on), ws):
+        clone.drop_empty(name)   # of an earlier sandbox of the name, removed outside og
+        inside = {"empty": ws, "clones": [{"folder": d, "remote": src.url, "path": src.path}]} if src else {}
+        recorded = facts.record(name, kind, d, decision, yaml, allow_runtime_egress(name, decision), links, inside)
+    if not recorded and src:
         log.err(f"og: with no record, og couldn't tell which repo '{name}' is for (above) — removing it")
         fail_removed(name)
         clone.discard(ws)
@@ -287,9 +283,15 @@ def create(name: str, org: str, d: str, kind: str = "session", item: str = "", a
     return finish(name, org, item, d, rel, given, appa_on, src)
 
 
-def _sbx_made(name: str, what: str, env: Path) -> bool:
+def _sbx_made(name: str, what: str, env: Path, empty: str) -> bool:
+    """empty: the folder og made for it, if it has a repo to clone."""
     log.step(f"create sandbox '{name}' ({what})")
-    return env_create(name, env)
+    try:
+        return env_create(name, env)
+    except KeyboardInterrupt:
+        if empty and clone.made_on(name, empty):
+            remove_stopped(name, empty)
+        raise
 
 
 def finish(name: str, org: str, item: str, d: str, rel: list[str], given: list, appa_on: bool,
@@ -298,32 +300,22 @@ def finish(name: str, org: str, item: str, d: str, rel: list[str], given: list, 
     baseline, setup, OpenAPPA, remotes, push rules, grants, egress, token. With a repo to
     clone, what reaches it (the last four) and the clone come before the setup, whose
     provision command may need the checkout; one that can't be cloned is removed."""
-    from ogun import mcp
     from ogun.sandbox import base, session
-    from ogun.secrets import github, sshkeys
+    from ogun.secrets import github
     at = src.path if src else d
-    # the saved setting passed before; the sandbox proves the daemon applied it.
-    # One that still sees the agent is removed (its box with it) before
-    # anything runs in it.
-    if not sshkeys.agent_absent(name):
+    with gone_if_stopped(name, bool(src or appa_on)):
+        begun = _begin(name, org, item, d, given, src)
+    if not begun:
         fail_removed(name)
         return False
-    mcp.refresh(name, d)
-    log.step("network baseline")
-    if not baseline.baseline():
-        log.warn(f"  {log.WARNING} could not apply baseline policy")
-    if src:
-        access(name, d, given)
-        if not (github.set_token(name, org, item) and clone.clone(name, src)):
-            fail_removed(name)
+    with gone_if_stopped(name, appa_on):
+        if not base.setup(name, d, at):
+            if appa_on:   # its record doesn't name OpenAPPA yet: kept, its next attach would start plain claude
+                log.err(f"og: '{name}' was to have OpenAPPA, and its setup failed before that (above) — removing it")
+                fail_removed(name)
             return False
-    if not base.setup(name, d, at):
-        if appa_on:   # its record doesn't name OpenAPPA yet: kept, its next attach would start plain claude
-            log.err(f"og: '{name}' was to have OpenAPPA, and its setup failed before that (above) — removing it")
-            fail_removed(name)
-        return False
-    if appa_on and not turn_on_appa(name, org, item, d, rel, src.path if src else ""):
-        return False
+        if appa_on and not turn_on_appa(name, org, item, d, rel, src.path if src else ""):
+            return False
     log.step("remotes")
     session.https_remotes(name, at)
     if not src:
@@ -334,6 +326,25 @@ def finish(name: str, org: str, item: str, d: str, rel: list[str], given: list, 
         return False
     appa_remind(name, at)
     return True
+
+
+def _begin(name: str, org: str, item: str, d: str, given: list, src: clone.Source | None) -> bool:
+    """finish()'s steps up to the clone. False: the sandbox isn't to be kept."""
+    from ogun import mcp
+    from ogun.secrets import github, sshkeys
+    # the saved setting passed before; the sandbox proves the daemon applied it.
+    # One that still sees the agent is removed (its box with it) before
+    # anything runs in it.
+    if not sshkeys.agent_absent(name):
+        return False
+    mcp.refresh(name, d)
+    log.step("network baseline")
+    if not baseline.baseline():
+        log.warn(f"  {log.WARNING} could not apply baseline policy")
+    if not src:
+        return True
+    access(name, d, given)
+    return github.set_token(name, org, item) and clone.clone(name, src)
 
 
 def access(name: str, d: str, given: list) -> None:

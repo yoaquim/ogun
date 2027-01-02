@@ -30,7 +30,7 @@ def _listed(name: str, listing: str) -> str:
     return first[1] if first else ""
 
 
-def _shown(ws: str, name: str, listing: str) -> bool:
+def shown(ws: str, name: str, listing: str) -> bool:
     """Whether ws is the first path in the sandbox's row, up to a comma, a gap or the row's end."""
     return bool(re.match(re.escape(ws) + r"(?=,|\s{2,}|\s*$)", _listed(name, listing)))
 
@@ -39,7 +39,7 @@ def _cloned(name: str, listing: str) -> bool:
     """Whether the sandbox listed is the one its record says was made with a clone. Each has
     an empty folder of its own, so a record an earlier sandbox of the name left never fits."""
     empty = _said(name, "empty")
-    return bool(empty) and _shown(empty, name, listing)
+    return bool(empty) and shown(empty, name, listing)
 
 
 def folder(name: str, listing: str) -> str:
@@ -54,7 +54,7 @@ def folder(name: str, listing: str) -> str:
     if _listed(name, listing).startswith(f"{empties()}/"):
         return ""
     listed = sbx.workspace(name, listing)
-    return ws if listed and ws.startswith(listed + " ") and _shown(ws, name, listing) else listed
+    return ws if listed and ws.startswith(listed + " ") and shown(ws, name, listing) else listed
 
 
 def inside(name: str, listing: str) -> str:

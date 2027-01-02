@@ -42,25 +42,28 @@ in the sandbox. `og give` hands one over on purpose.
 
 - It clones `origin`, or the first remote on a server when there is no `origin`, at the remote's
   default branch. Your other remotes and push addresses are added, without any user or token an
-  address holds.
+  address holds. An address that is a folder on your Mac is left out.
 - Commits inside are made with the git name and email your Mac uses for that repo, unless the
   sandbox already has its own (from its [template](templates.md)).
 - Commits on your Mac that no remote has won't be inside. `ogun` warns and goes on: push first
   to have them there.
 - GitHub is cloned over HTTPS with the sandbox's token. Any other server needs what the sandbox
-  has by then: a [secret grant](secrets.md) and a git helper its [template](templates.md) sets,
-  and its domain in the [repo's own egress](network.md#a-repos-own-egress). `ogun` sets ssh up for
+  has by then: a [secret grant](secrets.md) for it and a git helper its [template](templates.md)
+  sets. One that needs no secret goes in the [repo's own egress](network.md#a-repos-own-egress)
+  with `"write": true`, as a clone over HTTPS sends a `POST`. `ogun` sets ssh up for
   GitHub only, so an ssh address on another server needs its template to handle that too.
 - Git LFS files come as pointers, since [the network rules](network.md) block their download.
   Allow it for that sandbox, then run `git lfs pull` in it.
-- A clone that fails stops with git's reason, and the new sandbox is removed.
+- A clone that fails stops with git's reason, and the new sandbox is removed. So is one you stop
+  with Ctrl-C before its repo is in.
 - sbx still needs a folder as the workspace, so `ogun` makes an empty one per sandbox in its state
   folder (`~/.local/state/ogun/workspaces/`). That is the path `sbx ls` shows. It goes with the
   sandbox, unless something was written in it: then it's kept, and said.
 
 Related repos are still mounted read-only, git-ignored files included. So is the folder of a repo
-with no remote (or only one that is a folder on your Mac): sbx makes its own clone of it, and the
-folder itself is readable inside at `/run/sandbox/source`. A sandbox made before this keeps working as it was made.
+with no remote, or none `ogun` can clone from, which it warns of: a folder on your Mac, or an address
+that needs a git helper (`codecommit::…`). sbx makes its own clone of it, and the folder itself is
+readable inside at `/run/sandbox/source`. A sandbox made before this keeps working as it was made.
 
 ### A folder that isn't a repo
 

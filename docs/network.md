@@ -116,8 +116,9 @@ repos:
   fetch sends (`/*/*/git-upload-pack`). Cloning and pulling any repo works as before.
 - **For each sandbox:** a push (`POST /<owner>/<repo>.git/git-receive-pack`, and the same
   without `.git`) to the GitHub remotes of the repo's checkout on the Mac, of each repo in
-  its registry entry's `repos.write`, and to each address in its `repos.push`. A push
-  anywhere else gets a 403 from the proxy.
+  its registry entry's `repos.write`, and to each address in its `repos.push`. A GitHub
+  remote written with a shorthand of your git config or a name in your ssh config counts
+  too. A push anywhere else gets a 403 from the proxy.
 - **One more repo:** `ogun allow <name> github.com/<owner>/<repo>` lets that sandbox push
   there until it's removed. For every future sandbox of the repo,
   `ogun project add https://github.com/<owner>/<repo>` adds the address to `repos.push`

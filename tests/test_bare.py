@@ -7,7 +7,7 @@ import subprocess
 import pytest
 
 from conftest import use_profile
-from ogun.core import records
+from ogun.core import records, workspaces
 from ogun.secrets import bare
 
 
@@ -112,6 +112,16 @@ def test_a_default_name_whose_sandbox_is_another_folders_is_refused_before_any_t
     assert code == 1
     assert f"sandbox 'app' belongs to {home / 'other/app'}, not {app}" in out and "og --name personal-app" in out
     assert not [c for c in calls if c[:2] == ["secret", "set"]]
+
+
+def test_a_default_name_whose_sandbox_is_for_no_known_repo_is_refused_before_any_token(bare_og):
+    """Its record gone, sbx lists only og's empty folder, and it may be another owner's."""
+    run, app, _, _ = bare_og
+    listed = f"app  claude  running  {workspaces.empties()}/app.x1"
+    for args in (["--org", "acme"], ["--item", "github-pat-acme-desk"], []):
+        code, out, calls = run(app, *args, listed=listed)
+        assert code == 1 and "can't tell which repo sandbox 'app' is for" in out and "og rm app" in out
+        assert not [c for c in calls if c[:2] == ["secret", "set"]]
 
 
 def test_a_folder_with_a_space_in_its_name_attaches_to_its_own_sandbox(bare_og):

@@ -172,6 +172,8 @@ if ! mkdir -p "$(dirname "$rec")" || ! printf '%s %s\n' "$(git rev-parse HEAD)" 
 fi
 
 top=$(cd "$(git rev-parse --git-common-dir)/.." && pwd)
+# a checkout under the sandbox's home was cloned inside, and isn't at that path on the Mac
+[[ "$top" != "$HOME"/* ]] || top="your clone of it"
 # the lines that aren't commands still reach the terminal: no control
 # characters (escape sequences, a newline faking an extra command line)
 [[ "$top" =~ ^/[A-Za-z0-9._/\ -]*$ ]] || top="your clone of it"

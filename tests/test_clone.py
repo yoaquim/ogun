@@ -101,6 +101,13 @@ def test_githubs_name_in_the_macs_ssh_config_is_written_out(repo, ssh_alias, url
     assert s.more == [("url", "upstream", "git@github.com:acme/app.git"), ("pushurl", "origin", "git@github.com:octocat/fork.git")]
 
 
+@pytest.mark.parametrize("url", ["org-123@github.com:octocat/app.git", "github.com:octocat/app.git", "git@GitHub.com:octocat/app.git",
+                                 "ssh://git@github.com:22/octocat/app.git", "ssh://github.com/octocat/app.git",
+                                 "git@github.com:/octocat/app.git"])
+def test_every_way_to_write_githubs_ssh_address_is_the_one_the_clone_takes_over_https(repo, url):
+    assert clone.source(str(repo(origin=url))).url == "git@github.com:octocat/app.git"
+
+
 @pytest.mark.parametrize("url", ["git@lab:me/app.git", "ssh://git@git.example.com/me/app"])
 def test_another_servers_address_stays_as_git_has_it_for_the_templates_own_setup(repo, ssh_alias, url):
     assert clone.source(str(repo(origin=url))).url == url
@@ -116,6 +123,46 @@ def test_a_remote_kept_from_pushing_stays_so(repo):
     d = repo(origin=HTTPS, upstream="https://github.com/acme/app.git")
     git(d, "remote", "set-url", "--push", "upstream", "no-push")
     assert ("pushurl", "upstream", "no-push") in clone.source(str(d)).more
+
+
+def test_a_remotes_folder_on_the_mac_is_no_push_address_inside(repo):
+    d = repo(origin=HTTPS)
+    git(d, "remote", "set-url", "--add", "origin", "/Volumes/backup/app.git")
+    assert clone.source(str(d)).more == []
+    fork = "https://github.com/octocat/fork.git"
+    git(d, "remote", "set-url", "--push", "origin", fork)
+    git(d, "remote", "set-url", "--push", "--add", "origin", "/Volumes/backup/app.git")
+    assert clone.source(str(d)).more == [("pushurl", "origin", fork)]
+
+
+def test_a_remote_that_pushes_only_to_a_folder_on_the_mac_never_pushes_to_its_server_instead(repo):
+    d = repo(origin=HTTPS)
+    git(d, "remote", "set-url", "--push", "origin", "/Volumes/backup/app.git")
+    assert clone.source(str(d)).more == [("pushurl", "origin", "/Volumes/backup/app.git")]
+
+
+@pytest.mark.parametrize("url", ["http://git.example.com/me/app", "HTTPS://git.example.com/me/app", "git://git.example.com/me/app"])
+def test_every_address_git_reaches_a_server_with_itself_is_cloned(repo, url):
+    assert clone.source(str(repo(origin=url))).url == url
+
+
+SBXS = "git://127.0.0.1:49200/app"   # what sbx adds to the Mac's checkout for a sandbox with its own clone of it
+
+
+def test_the_remote_sbx_adds_for_another_sandbox_is_neither_cloned_nor_handed_on(repo, capfd):
+    d = repo(**{"sandbox-box": SBXS})
+    assert clone.source(str(d)) is None
+    clone.warn_mounted(str(d))
+    assert "".join(capfd.readouterr()) == ""
+    repo(origin=HTTPS, **{"sandbox-app": "https://github.com/acme/app.git"})
+    assert clone.source(str(d)).more == [("url", "sandbox-app", "https://github.com/acme/app.git")]   # only named like one
+
+
+def test_commits_only_another_sandbox_has_are_warned_of_too(repo, capfd):
+    d = repo(origin=HTTPS, **{"sandbox-box": SBXS})
+    git(d, "update-ref", "refs/remotes/sandbox-box/main", "HEAD")
+    clone.warn_unpushed(str(d))
+    assert "1 commit here is on no remote" in "".join(capfd.readouterr())
 
 
 # ── commits no remote has ──
