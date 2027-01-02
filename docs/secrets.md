@@ -11,7 +11,7 @@ sandboxes, in most cases without the sandbox ever seeing the value.
 | Other HTTP API tokens | `og pass <name> <ENV_VAR> <host> --item …` (or `--paste`); the proxy swaps a placeholder for the value | **no** |
 | Secret grants (`registry.json` `secrets`) | applied per sandbox at create, through `ogun pass`, once approved on this Mac | **no** |
 | Keys used locally (decryption, signing) | `og pass <name> <ENV_VAR> --expose --item …` (or `--paste`); the real value goes into its env | yes, deliberately. Scope the key; it dies with the sandbox |
-| Files a task needs | `ogun give <name> <file>` (its private `in/`), `sbx cp`, or `<project>/.inbox/`, which the sandbox sees at `/run/sandbox/source/.inbox/` | yes. Delete host copies afterwards |
+| Files a task needs | `ogun give <name> <file>` (its private `in/`), `sbx cp`, or, for a repo with no remote, `<project>/.inbox/`, which the sandbox sees at `/run/sandbox/source/.inbox/` | yes. Delete host copies afterwards |
 | AWS | an SSO session inside the sandbox (`aws sso login`), set up by you ([AWS](customize.md#aws)) | yes, short-lived |
 | Anything pasted into chat | — | **never do this.** It lands in the transcript on disk |
 

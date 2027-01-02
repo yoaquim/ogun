@@ -8,6 +8,7 @@ import json
 
 import pytest
 
+from ogun.core import records, workspaces
 from ogun.sandbox import sandboxes
 
 TABLE = "SANDBOX      AGENT    STATUS\nfern         claude   running\nsettings              stopped\n"
@@ -157,6 +158,18 @@ def test_og_sh_name_command_runs_it_with_its_argv_as_is_help_and_all_no_terminal
     s = up()
     og("sh", "run1", "grep", "-r", "a b", "--help")
     assert ran(s, "exec") == [["exec", "-i", "run1", "bash", "-lc", 'exec "$@"', "_", "grep", "-r", "a b", "--help"]]
+
+
+def test_og_sh_goes_to_the_clone_of_one_whose_repo_is_cloned_inside(og, fakes):
+    """sbx would start it in the empty folder it has as the workspace."""
+    empty, clone = str(workspaces.empties() / "run1.a1"), "/home/agent/Projects/app"
+    records.create("run1", {"workspace": "/x/app", "empty": empty, "clones": [{"folder": "/x/app", "path": clone}]})
+    fakes.sbx.answer(["ls"], stdout=f"SANDBOX   AGENT    STATUS      WORKSPACE\nrun1      claude   running     {empty}\n")
+    og("sh", "run1", "git", "status")
+    og("sh", "run1")
+    assert ran(fakes.sbx, "exec") == [
+        ["exec", "-i", "run1", "bash", "-lc", 'cd -- "$1" && shift && exec "$@"', "_", clone, "git", "status"],
+        ["exec", "-it", "run1", "bash", "-lc", 'cd -- "$1"; exec bash -l', "_", clone]]
 
 
 def test_a_dash_dash_before_the_command_is_dropped(og, up):

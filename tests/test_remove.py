@@ -180,6 +180,36 @@ def test_the_check_gets_the_whole_path_of_a_workspace_with_a_space(og, sb):
     assert told(s) == ["/x/My Project"] * 2 and rms(s) == [["rm", "run1", "--force"]]
 
 
+def test_one_with_its_repo_cloned_inside_has_the_clone_checked_and_its_empty_folder_goes(og, sb, capfd):
+    from ogun.sandbox import clone
+    _, set_ = sb
+    s, empty = set_(), clone.make_empty("run1")
+    records.create("run1", {"workspace": "/x/app", "empty": empty, "clones": [{"folder": "/x/app", "path": "/in/app"}]})
+    placed(s, empty)
+    assert og("rm", "run1", "--if-clean")[0] == 0
+    assert told(s) == ["/in/app"] and not os.path.exists(empty) and records.read_record("run1") is None
+
+
+def test_one_cloned_whose_record_is_gone_is_kept_as_its_clone_isnt_known(og, sb):
+    from ogun.sandbox import clone
+    _, set_ = sb
+    s = set_()
+    placed(s, clone.make_empty("run1"))
+    assert og("rm", "run1", "--if-clean")[0] == 3 and rms(s) == []
+
+
+def test_unsaved_work_in_a_clone_is_saved_from_inside_sbx_serves_no_git_of_it(og, sb):
+    from ogun.sandbox import clone
+    _, set_ = sb
+    s, empty = set_(), clone.make_empty("run1")
+    records.create("run1", {"workspace": "/x/app", "empty": empty, "clones": [{"folder": "/x/app", "path": "/in/app"}]})
+    s.clear()
+    s.answer(["ls"], stdout=f"NAME     STATUS   WORKSPACE\nrun1     running  {empty}\n")
+    s.answer(["exec"], stdout="/in/app: 1 unpushed commit(s)\n")
+    _, out, err = og("rm", "run1")
+    assert "to push its commits from inside: og sh run1" in out + err and "git fetch sandbox-" not in out + err
+
+
 def test_one_with_no_record_has_the_listed_path_checked_for_inside(sb, tmp_path):
     """A folder beside it that the path could be cut from leaves it open which is meant. The
     check settles that, by what is in the sandbox."""

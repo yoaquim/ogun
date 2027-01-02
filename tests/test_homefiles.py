@@ -177,7 +177,7 @@ def test_an_attach_stops_at_a_protected_key_og_cant_identify(box, home, cub, put
     (home / "mine").write_text("not a key\n")
     monkeypatch.setenv("OG_PROTECTED_KEYS", str(home / "mine"))
     with pytest.raises(settings.Unreadable, match="mine"):
-        session.upkeep("box", cub, existed=True)
+        session.upkeep("box", cub, cub, existed=True)
     assert not copies(box)
 
 
@@ -462,17 +462,17 @@ def test_setup_copies_before_the_provision_command_runs(box, cub, put, capfd):
 
 def test_every_attach_copies_before_the_provision_command_runs(box, cub, put):
     put("repos/acme/cub/.npmrc", "cub\n")
-    session.upkeep("box", cub, existed=True)
+    session.upkeep("box", cub, cub, existed=True)
     assert order(box) == ["copy", "provision"] and texts(box) == {".npmrc": "cub\n"}
 
 
 def test_an_attach_that_copies_files_sets_ssh_up_again_after_them(box, cub, home, put):
     # the ssh setup adds signing to ~/.config/git/config, which a copied one replaces
     keygen(home / "ssh/sandbox/deploy")
-    session.upkeep("box", cub, existed=True)
+    session.upkeep("box", cub, cub, existed=True)
     assert not any("sandbox-ssh.sh" in c for c in box.calls)   # no files folder: as it was
     put("all/.config/git/config", "[user]\n")
-    session.upkeep("box", cub, existed=True)
+    session.upkeep("box", cub, cub, existed=True)
     ssh = [i for i, c in enumerate(box.calls) if "sandbox-ssh.sh" in c]
     assert len(ssh) == 1 and ssh[0] > max(i for i, c in enumerate(box.calls) if c[-1] == "run-me") > copies(box)[-1]
 
@@ -483,7 +483,7 @@ def test_an_attach_sets_ssh_up_again_only_when_a_copied_file_is_one_it_writes(bo
     # it takes the keys away and puts them back, which another session there may be using
     keygen(home / "ssh/sandbox/deploy")
     put(rel)
-    session.upkeep("box", cub, existed=True)
+    session.upkeep("box", cub, cub, existed=True)
     assert any("sandbox-ssh.sh" in c for c in box.calls) is again
 
 
@@ -500,7 +500,7 @@ def test_an_ssh_config_stays_out_when_og_writes_its_own_said_once(box, cub, home
 def test_an_ssh_config_left_out_sets_nothing_up_again(box, cub, home, put):
     put("all/.ssh/config", "Host x\n")
     keygen(home / "ssh/sandbox/deploy")
-    session.upkeep("box", cub, existed=True)
+    session.upkeep("box", cub, cub, existed=True)
     assert sent(box) == {} and not any("sandbox-ssh.sh" in c for c in box.calls)
 
 
@@ -520,7 +520,7 @@ def test_a_refused_copy_stops_setup_and_only_warns_on_an_attach(box, cub, home, 
     (home / ".config/ogun/files/all/.leak").symlink_to("/etc/hosts")
     assert base.setup("box", cub) is False
     assert order(box) == ["copy"]
-    session.upkeep("box", cub, existed=True)
+    session.upkeep("box", cub, cub, existed=True)
     assert order(box) == ["copy", "copy", "provision"]
     assert said(capfd).count("files/all/.leak") == 2
 

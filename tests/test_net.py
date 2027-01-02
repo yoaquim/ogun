@@ -397,6 +397,28 @@ def test_push_repos_every_github_remote_push_urls_too_nothing_off_github_nothing
     assert pushrules.push_repos(remotes) == ["me/app", "me/app-fork", "me/mirror", "org/app"]
 
 
+def test_a_remote_a_clone_takes_from_github_by_another_name_may_be_pushed_to(remotes, tmp_path, monkeypatch):
+    """The clone inside has GitHub's own address for it, so its pushes go there."""
+    b = tmp_path / "ssh-bin"
+    b.mkdir()
+    (b / "ssh").write_text('#!/bin/sh\nfor h; do :; done\n[ "$h" = gh-work ] && h=github.com\necho "hostname $h"\n')
+    (b / "ssh").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{b}{os.pathsep}{os.environ['PATH']}")
+    git("-C", remotes, "config", "url.https://github.com/.insteadOf", "gh:")
+    for name, url in (("alias", "git@gh-work:acme/shop.git"), ("short", "gh:acme/kit.git"), ("lab", "git@lab:acme/no.git"),
+                      ("org", "org-123@github.com:acme/org.git"), ("token", "https://ghp_x@github.com/acme/printer.git")):
+        git("-C", remotes, "remote", "add", name, url)
+    git("-C", remotes, "remote", "set-url", "--push", "alias", "git@gh-work:acme/fork.git")
+    assert [x for x in pushrules.push_repos(remotes) if x.startswith("acme/")] == [
+        "acme/fork", "acme/kit", "acme/org", "acme/printer", "acme/shop"]
+
+
+def test_a_github_remote_the_macs_git_sends_elsewhere_keeps_its_push(remotes):
+    """A mounted checkout has the address as its config has it, without the Mac's own rewrites."""
+    git("-C", remotes, "config", "url.https://mirror.example.com/.insteadOf", "https://github.com/")
+    assert "me/app-fork" in pushrules.push_repos(remotes)
+
+
 @pytest.fixture
 def placed(home, registry, fakes, real_git):
     """A placed repo (~/Projects/<owner>/<repo>) whose entry grants a write repo, a read

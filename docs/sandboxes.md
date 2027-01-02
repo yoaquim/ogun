@@ -33,10 +33,41 @@ stateDiagram-v2
   (terminals only). Without a terminal it uses the personal token, so scripts should pass
   `--org` or `--item`.
 
+### Where the repo is inside
+
+A repo with a remote is **cloned inside the sandbox from that remote**, into
+`/home/agent/Projects/<repo>` (named for your projects folder), and the session starts there.
+Nothing of the repo's folder on your Mac is mounted, so a file git ignores, like a `.env`, isn't
+in the sandbox. `og give` hands one over on purpose.
+
+- It clones `origin`, or the first remote on a server when there is no `origin`, at the remote's
+  default branch. Your other remotes and push addresses are added, without any user or token an
+  address holds. A folder or a server on your Mac is left out.
+- Commits inside are made with the git name and email your Mac uses for that repo, unless the
+  sandbox already has its own (from its [template](templates.md)).
+- Commits on your Mac that no remote has won't be inside. `ogun` warns and goes on: push first
+  to have them there.
+- GitHub is cloned over HTTPS with the sandbox's token. Any other server needs what the sandbox
+  has by then: a [secret grant](secrets.md) for it and a git helper its [template](templates.md)
+  sets. One that needs no secret goes in the [repo's own egress](network.md#a-repos-own-egress)
+  with `"write": true`, as a clone over HTTPS sends a `POST`. `ogun` sets ssh up for
+  GitHub only, so an ssh address on another server needs its template to handle that too.
+- Git LFS files come as pointers, since [the network rules](network.md) block their download.
+  Allow it for that sandbox, then run `git lfs pull` in it.
+- A clone that fails stops with git's reason, and the new sandbox is removed. So is one you stop
+  with Ctrl-C before its repo is in.
+- sbx still needs a folder as the workspace, so `ogun` makes an empty one per sandbox in its state
+  folder (`~/.local/state/ogun/workspaces/`). That is the path `sbx ls` shows. It goes with the
+  sandbox, unless something was written in it: then it's kept, and said.
+
+Related repos are still mounted read-only, git-ignored files included. So is the folder of a repo
+with no remote, or none `ogun` can clone from, which it warns of: a folder on your Mac, a
+server on the Mac itself (`localhost`), or an address that needs a git helper (`codecommit::…`). sbx makes its own clone of it, and the folder itself is
+readable inside at `/run/sandbox/source`. A sandbox made before this keeps working as it was made.
+
 ### A folder that isn't a repo
 
-A sandbox clones its workspace, so the workspace must be a git repo: sbx would mount
-anything else read-write. Run `ogun` in a folder that isn't one and, at a terminal, it asks
+A sandbox needs a git repo: sbx would mount anything else read-write. Run `ogun` in a folder that isn't one and, at a terminal, it asks
 to make it one (`git init` and an empty first commit) before asking anything else. Your
 files stay uncommitted, and the sandbox still reads them, read-only, at
 `/run/sandbox/source`. A folder that holds more than one project, or credentials, is refused
@@ -54,12 +85,12 @@ signing, a hook), the `git init` it followed is undone.
 |---|---|
 | 1 | **refuses** unless sbx is signed in to Docker (otherwise: run `og login`), ssh-agent forwarding is off, `~/.ssh/sandbox` holds nothing trusted and your [single files](customize.md#single-files) can be copied |
 | 2 | picks the [template](templates.md) and reserves the exchange box |
-| 3 | writes `.sbxenv.yaml`: the repo as the read-write workspace, plus read-only mounts (below), and lists them |
+| 3 | writes `.sbxenv.yaml`: an empty folder as the workspace (the repo itself, when it has [no remote](#where-the-repo-is-inside)), plus read-only mounts (below), and lists them |
 | 4 | mirrors skills, then `sbx env create`, approving sbx's plan of that same file: what sbx printed shows only if the create fails (or with `-vv`) |
-| 5 | records the decision (template, why, mounts) |
+| 5 | records the decision (template, why, mounts, the clone) |
 | 6 | probes the new sandbox for an ssh-agent, and removes it if one answers |
 | 7 | loads the repo's MCP servers |
-| 8 | applies the baseline egress; installs `jq socat` and any apt tools `apt_tools` names, updates Claude Code, writes [og's guide for the agent](exchange.md#what-agents-are-told), copies in your [single files](customize.md#single-files), runs the provision command (`provision`, yours), copies ssh keys, sets up [Docker inside the sandbox](#docker-inside-a-sandbox), puts og ship's script (`workflow-push-request.sh`) in `~/.local/bin` |
+| 8 | applies the baseline egress; for a repo with a remote, does step 10's pushes, egress, secret grants and GitHub token now, then clones it; installs `jq socat` and any apt tools `apt_tools` names, updates Claude Code, writes [og's guide for the agent](exchange.md#what-agents-are-told), copies in your [single files](customize.md#single-files), runs the provision command (`provision`, yours), copies ssh keys, sets up [Docker inside the sandbox](#docker-inside-a-sandbox), puts og ship's script (`workflow-push-request.sh`) in `~/.local/bin` |
 | 9 | with `--appa` or a template's `# appa: on` only: sets the GitHub token, installs the pinned [OpenAPPA](appa.md) and turns it on, or removes the sandbox if it can't |
 | 10 | sets HTTPS remotes, allows GitHub pushes to this repo's own remotes only ([Network](network.md#pushes-to-github)) and the [repo's own egress](network.md#a-repos-own-egress) and (without OpenAPPA) the GitHub token; for a private GitHub repo without OpenAPPA, prints a `NO OPENAPPA` warning; then attaches |
 
@@ -98,7 +129,7 @@ restart stops the relay until the next attach, which starts it again: `og attach
 
 | Mount | Access |
 |---|---|
-| the repo | read-write (a clone; the host checkout is at `/run/sandbox/source`) |
+| the repo | not mounted: [cloned inside](#where-the-repo-is-inside). With no remote, sbx's own clone, the host checkout readable at `/run/sandbox/source` |
 | host folders `host_ro_mounts` names (none by default) | read-only, live, at their own paths ([make sandboxes yours](customize.md#files-and-repos)) |
 | related repos from the registry | read-only |
 | the file exchange | per path, see [Exchange](exchange.md) |

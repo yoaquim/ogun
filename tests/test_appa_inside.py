@@ -45,6 +45,7 @@ esac
 # the appa on PATH: `plugin install claude-code` writes what the real one does
 APPA = r"""#!/bin/sh
 [ "$1 $2" = "plugin install" ] || exit 2
+[ -n "${FAKE_INSTALL_SAYS:-}" ] && { echo "$FAKE_INSTALL_SAYS"; exit 3; }
 d=$HOME/.local/share/appa c=$HOME/.config/appa
 mkdir -p "$d/bin" "$c/batteries/coding" "$HOME/.claude/skills/appa-guide"
 cp "@FIX@/data-appa" "$d/bin/appa"; chmod +x "$d/bin/appa"
@@ -460,6 +461,23 @@ def test_activate_passes_private_places_to_the_block_beside_the_mounts(box):
     assert b.activate("--private", "gitlab.example.com/acme/assets", "/ro/notes").returncode == 0
     toml = (b.h / ".config/appa/appa.toml").read_text()
     assert "gitlab.example.com/acme/assets" in toml and "/ro/notes/*" in toml
+
+
+@pytest.mark.parametrize("says, shown", [
+    ('{"status":"error","error":{"code":"recovery_required","message":"activation failed: no claude"}}', "activation failed: no claude"),
+    ("not json at all", "not json at all"),
+], ids=["its error's message", "anything else as it is"])
+def test_an_install_that_fails_says_openappas_own_reason(box, says, shown):
+    p = box().activate(FAKE_INSTALL_SAYS=says)
+    assert p.returncode == 1
+    assert f"activate: appa plugin install claude-code failed: {shown}" in p.stderr
+
+
+def test_activation_runs_the_provision_command_in_the_checkout(box):
+    b = box()
+    (b.h / ".claude").mkdir()
+    assert b.activate(OG_PROVISION_CMD='pwd > "$HOME/where"').returncode == 0
+    assert (b.h / "where").read_text().strip() == str(b.ws)
 
 
 def test_an_install_that_adds_no_hooks_fails_activation(box):

@@ -214,22 +214,22 @@ def test_create_writes_it_with_no_provision_command_set(box):
 
 
 def test_every_attach_writes_it_again(box):
-    session.upkeep("box", "", existed=True)
+    session.upkeep("box", "", "", existed=True)
     assert sent(box) == [("write", guide.text("box"))]
 
 
 def test_both_write_it_before_the_provision_command(box, monkeypatch):
     monkeypatch.setenv("OG_PROVISION", "run-me")
     assert base.setup("box")
-    session.upkeep("box", "", existed=True)
+    session.upkeep("box", "", "", existed=True)
     assert order(box) == ["guide", "provision"] * 2
 
 
 def test_off_sends_no_guide_and_removes_ogs_block_and_on_again_writes_it(box, monkeypatch):
     monkeypatch.setenv("OG_AGENT_GUIDE", "off")
-    session.upkeep("box", "", existed=True)
+    session.upkeep("box", "", "", existed=True)
     monkeypatch.setenv("OG_AGENT_GUIDE", "on")
-    session.upkeep("box", "", existed=True)
+    session.upkeep("box", "", "", existed=True)
     assert sent(box) == [("remove", ""), ("write", guide.text("box"))]
 
 

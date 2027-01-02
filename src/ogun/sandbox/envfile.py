@@ -1,12 +1,12 @@
-"""A new sandbox's .sbxenv.yaml: the workspace, every folder it mounts and why,
-written into the workspace with og's files kept out of git."""
+"""A new sandbox's .sbxenv.yaml: the workspace, every folder it mounts and why. Where the
+repo's folder is the workspace, it's written there, og's files kept out of git."""
 
 import glob
 import os
 from pathlib import Path
 
-from ogun.core import log, settings
-from ogun.sandbox import facts, init
+from ogun.core import log, settings, workspaces
+from ogun.sandbox import choose, facts, init
 
 
 def _yamlq(s: str) -> str:
@@ -86,6 +86,44 @@ def say_outside_links(roots: list[str], mounted: list[str]) -> None:
         log.note("stopped looking for links outside the mounts after 5000 entries", err=True)
 
 
+def listed(title: str, xs: list[str]) -> None:
+    """A step and its list, a note each; nothing for none."""
+    if xs:
+        log.step(title)
+        for x in xs:
+            log.note(x)
+
+
+def mount_plan(d: str, rel: list[str], sshkd: str, mounted: bool = True) -> tuple[list[str], list[tuple[str, str]]]:
+    """The plugin marketplaces to mount (real paths, read-only, none another rule already
+    mounts: the workspace, a related checkout), and each mount reached through a link
+    as (link, real path), which setup makes inside. A link in a mounted folder whose
+    target no mount covers is said, never mounted. mounted: whether the repo's folder is the
+    workspace; a marketplace that is the repo itself is left out either way."""
+    from ogun.exchange import folders
+    own = (d, init.real_path(d))
+    named = [x for x in choose.marketplaces(d) if x]
+    mkt = [x for x in dict.fromkeys(init.real_path(m) for m in named) if x not in own and x not in rel]
+    if not mounted and any(init.real_path(m) in own for m in named):
+        log.warn(f"  {log.WARNING} the plugin marketplace at {log.path(d)} is this repo, which is cloned inside, so its folder "
+                 "isn't mounted", err=True)
+    listed("plugin marketplaces, mounted read-only:", mkt)
+    repo = list(own) if mounted else []
+    hosts = host_mounts(d if mounted else str(workspaces.empties()), rel)
+    # every link whose target some mount covers, the workspace and related checkouts
+    # included: a mount skipped as already mounted still needs its own name inside
+    covered = [*mkt, *(r for _, r in hosts), *repo, *rel]
+    links = list(dict.fromkeys(p for p in [*(linked(a) for a, _ in host_named()),
+                                           *(linked(m) for m in named)] if p and p[1] in covered))
+    # a folder's link before any link below it: making the deeper one first would put a
+    # real folder where the shallower link goes
+    links.sort(key=lambda p: p[0].rstrip("/").count("/"))
+    say_outside_links([r for _, r in hosts] + mkt,
+                              [*repo, *rel, *(r for _, r in hosts), *mkt, sshkd,
+                               init.real_path(str(folders.exchange()))])
+    return mkt, links
+
+
 def git_excludes(d: str) -> None:
     """og's own files out of git: .sbxenv.yaml and .inbox/ in the repo's
     info/exclude, wherever git keeps it: a linked worktree's .git is a file, and a
@@ -117,14 +155,14 @@ def _mounts_shown(yaml: str) -> None:
 
 
 def env_yaml(name: str, d: str, box: Path, related: list[str] = (), marketplaces: list[str] = (), ssh_keys: str = "",
-             image: str = "") -> str:
+             image: str = "", mounted: bool = True) -> str:
     """The new sandbox's .sbxenv.yaml: the workspace, then every folder it mounts."""
     from ogun.exchange import folders
-    # The project itself is the read-write workspace (a private clone); every other
-    # folder is read-only, a host folder only when
-    # host_ro_mounts names it
-    y = ['schemaVersion: "1"', f"name: {name}", "agent: claude", "workspace:", f'  path: "{_yamlq(d)}"', "  clone: true",
-         "additionalWorkspaces:"]
+    # The workspace d is read-write: the project itself, as sbx's private clone (mounted), or
+    # the empty folder of a sandbox that clones it inside, which has nothing for sbx to clone.
+    # Every other folder is read-only, a host folder only when host_ro_mounts names it
+    y = ['schemaVersion: "1"', f"name: {name}", "agent: claude", "workspace:", f'  path: "{_yamlq(d)}"',
+         *(["  clone: true"] if mounted else []), "additionalWorkspaces:"]
     ro = "    readOnly: true"
     # the ssh-keys folder (checked before): read-only stops edits, not copies
     if ssh_keys:
@@ -154,10 +192,8 @@ def env_yaml(name: str, d: str, box: Path, related: list[str] = (), marketplaces
     return "\n".join(y) + "\n"
 
 
-def write_env(d: str, yaml: str) -> Path | None:
-    """The env file written into the workspace, its mounts said, og's files kept
-    out of git, and the workspace's .inbox made."""
-    env = Path(d) / ".sbxenv.yaml"
+def write(env: Path, yaml: str) -> Path | None:
+    """The env file written, and its mounts said; None when it can't be (said)."""
     try:
         env.write_text(yaml)
     except OSError as e:
@@ -165,6 +201,15 @@ def write_env(d: str, yaml: str) -> Path | None:
         return None
     log.step(f"wrote {env}")
     _mounts_shown(yaml)
+    return env
+
+
+def write_env(d: str, yaml: str) -> Path | None:
+    """The env file written into the repo's folder, og's files kept out of its git, and its
+    .inbox made."""
+    env = write(Path(d) / ".sbxenv.yaml", yaml)
+    if env is None:
+        return None
     git_excludes(d)
     try:
         (Path(d) / ".inbox").mkdir(parents=True, exist_ok=True)

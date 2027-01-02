@@ -50,7 +50,7 @@ def test_a_failing_provision_command_stops_setup_nothing_after_it_runs(box, monk
 def test_every_attach_runs_it_again_and_a_failure_only_warns(box, monkeypatch, capfd):
     monkeypatch.setenv("OG_PROVISION", "run-me")
     box.answer(["exec", "box"], code=1, has="run-me")
-    session.upkeep("box", "", existed=True)
+    session.upkeep("box", "", "", existed=True)
     assert len(provisions(box)) == 1
     assert "the provision command failed" in "".join(capfd.readouterr())
 
@@ -63,7 +63,7 @@ def ship_writes(box) -> list[str]:
 def test_every_attach_and_setup_put_ogs_own_ship_script_on_the_sandboxs_path(box):
     from ogun.core import paths
     mine = (paths.SCRIPTS / "workflow-push-request.sh").read_text()
-    session.upkeep("box", "", existed=True)
+    session.upkeep("box", "", "", existed=True)
     assert ship_writes(box) == [mine]
     assert base.setup("box") and ship_writes(box) == [mine, mine]
     assert any("~/.local/bin/workflow-push-request.sh" in " ".join(c) for c in box.calls)
@@ -71,12 +71,12 @@ def test_every_attach_and_setup_put_ogs_own_ship_script_on_the_sandboxs_path(box
 
 def test_a_ship_script_that_cant_be_written_warns_and_the_rest_goes_on(box, capfd):
     box.answer(["exec", "-i", "box"], code=1, has="workflow-push-request.sh")
-    session.upkeep("box", "", existed=True)
+    session.upkeep("box", "", "", existed=True)
     assert "couldn't put og ship's script in box" in "".join(capfd.readouterr())
 
 
 def test_unset_an_attach_runs_none(box):
-    session.upkeep("box", "", existed=True)
+    session.upkeep("box", "", "", existed=True)
     assert provisions(box) == []
 
 

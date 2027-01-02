@@ -448,7 +448,7 @@ def stub(recipes, fakes):
 
     def set_(*images, tpl_fail=False, policy_fail=False, golden=(), leftover="", leftover_ws="", race_ws="",
              stop_fail=False, rm_fail=False, appa_fail=False, activate_fail=False, origin="", private="false",
-             recipe_fail=False, create_fail=False, op_fail=False):
+             recipe_fail=False, create_fail=False, op_fail=False, clone_fail=False):
         s.clear()
         s.answer(["template", "ls"], stdout=listing(*images), code=1 if tpl_fail else 0)
         s.answer(["settings", "get"], stdout="false\n")
@@ -463,7 +463,7 @@ def stub(recipes, fakes):
         s.answer(["stop"], code=1 if stop_fail else 0)
         s.answer(["rm"], code=1 if rm_fail else 0)
         for has, out, code in (("agent:none", "agent:none\n", 0), ("releases/download", "", int(appa_fail)),
-                               ("activate.sh", "", int(activate_fail)), ("remote get-url origin", origin and origin + "\n", 0),
+                               ("activate.sh", "", int(activate_fail)), ("clone-repo.sh", "", int(clone_fail)), ("remote get-url origin", origin and origin + "\n", 0),
                                ("gh api repos/", private + "\n", 0), ("bash -euo pipefail /tmp/ogun-recipe.sh", "", int(recipe_fail)),
                                ("claude update", "v 1.0 1.1\n", 0)):
             s.answer(["exec"], stdout=out, code=code, has=has)

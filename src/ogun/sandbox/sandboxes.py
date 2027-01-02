@@ -7,7 +7,7 @@ import json
 import re
 import sys
 
-from ogun.core import boxes, log, records, sbx
+from ogun.core import boxes, log, records, sbx, workspaces
 
 # the columns og shows; sbx names the first SANDBOX or NAME depending on its version
 _KEEP = {"SANDBOX", "NAME", "AGENT", "STATUS"}
@@ -182,19 +182,27 @@ def _no_sandbox(cmd: str, name: str) -> None:
 def sh(args: list[str]) -> int:
     """A command runs in a login shell's environment (PATH and the env the
     sandbox's profile sets), its argv passed as is: no shell reads it twice. A terminal only when both ends
-    are one, so `og sh cub cat f > f` gets the bytes, not a terminal's."""
+    are one, so `og sh cub cat f > f` gets the bytes, not a terminal's. Where the repo is
+    cloned inside, both start in the clone: sbx would in the empty folder it was given."""
     if not args or not args[0] or args[0].startswith("-"):
         sh_usage("og sh needs a sandbox name")
         return 1
     name, cmd = args[0], args[1:]
     if cmd[:1] == ["--"]:
         cmd = cmd[1:]
-    if find("sh", name, "nothing was run") is None:
+    sbs = find("sh", name, "nothing was run")
+    if sbs is None:
         return 1
+    at = workspaces.inside(name, sbs.text)
+    if at == workspaces.folder(name, sbs.text):
+        at = ""
+    if not cmd and at:
+        return sbx.run("exec", "-it", name, "bash", "-lc", 'cd -- "$1"; exec bash -l', "_", at, show=True).returncode
     if not cmd:
         return sbx.run("exec", "-it", name, "bash", "-l", show=True).returncode
     tty = sys.stdin.isatty() and sys.stdout.isatty()
-    return sbx.run("exec", "-i", *(["-t"] if tty else []), name, "bash", "-lc", 'exec "$@"', "_", *cmd, show=True).returncode
+    return sbx.run("exec", "-i", *(["-t"] if tty else []), name, "bash", "-lc",
+                   *(['cd -- "$1" && shift && exec "$@"', "_", at] if at else ['exec "$@"', "_"]), *cmd, show=True).returncode
 
 
 def stop(args: list[str]) -> int:
