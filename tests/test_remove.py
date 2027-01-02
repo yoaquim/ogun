@@ -566,6 +566,14 @@ def test_a_plain_rm_counts_an_open_terminal_too_never_claudes_own(probe):
     assert run(tty="pts/0").startswith("a terminal is open in it")
 
 
+@pytest.mark.parametrize("mode", [(), ("--idle-ok",)])
+@pytest.mark.parametrize("ps", ["exit 127", "exit 0", 'echo "  200     0 ?    claude"; exit 1'])
+def test_processes_that_cant_be_listed_keep_it_an_open_terminal_is_unknown(probe, stand_in, mode, ps):
+    run, *_ = probe
+    stand_in("ps", ps)
+    assert "couldn't be listed" in run(*mode)
+
+
 def test_stopped_asks_only_git(probe):
     run, _, wt, _ = probe
     with open(wt / "a", "a") as f:

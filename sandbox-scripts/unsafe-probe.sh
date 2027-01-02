@@ -221,10 +221,13 @@ done; [ "$j" -gt 0 ] && echo "$j background Claude job(s) still running"
 # not one of Claude's own: `claude --bg` runs every session, and the
 # daemon its spare, on a pty under a `claude bg-pty-host`, and whatever
 # the session runs inherits that tty. A tty one of those holds is no one.
-if [ -n "$(ps -eo pid=,ppid=,tty=,args= 2>/dev/null | awk "
+# Processes that can't be listed leave it unknown, and unknown keeps the sandbox
+if ! procs=$(ps -eo pid=,ppid=,tty=,args= 2>/dev/null) || [ -z "$procs" ]; then
+  echo "its processes couldn't be listed, so a terminal may be open in it"
+elif [ -n "$(awk "
     { pid[NR] = \$1; pp[NR] = \$2; tt[NR] = \$3; if (\$5 == \"bg-pty-host\") host[\$1] = 1 }
     END { for (i = 1; i <= NR; i++) if (host[pp[i]]) bg[tt[i]] = 1
-          for (i = 1; i <= NR; i++) if (tt[i] != \"?\" && !bg[tt[i]]) { print tt[i]; exit } }")" ]; then
+          for (i = 1; i <= NR; i++) if (tt[i] != \"?\" && !bg[tt[i]]) { print tt[i]; exit } }" <<< "$procs")" ]; then
   echo "a terminal is open in it (attach, ogun sh or ssh)"
 fi
 true
