@@ -151,8 +151,13 @@ def attach_existing(name: str, d: str, ws: str, at: str, explicit_name: bool, o:
     # to THIS folder: ~/Projects/acme/foo and ~/Projects/personal/foo both default to
     # "foo", and attaching to the wrong one puts this repo's work under the other owner's token
     if not explicit_name:
-        wr = os.path.realpath(ws) if ws and os.path.isdir(ws) else ws
-        if wr and wr != d:
+        if not ws:
+            log.err(f"og: can't tell which repo sandbox '{name}' is for (its record is gone), so nothing was changed; "
+                    "give this folder's its own name, or remove that one:",
+                    fix=f"{log.cmd(f'og --name {org}-{name}')}, or {log.cmd(f'og rm {name}')}")
+            return False
+        wr = os.path.realpath(ws) if os.path.isdir(ws) else ws
+        if wr != d:
             log.err(f"og: sandbox '{name}' belongs to {wr}, not {d}; give this one its own name:",
                     fix=log.cmd(f"og --name {org}-{name}"))
             return False
