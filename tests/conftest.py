@@ -19,6 +19,42 @@ FIXTURES = Path(__file__).parent / "fixtures"
 
 FAKED = ("sbx", "op", "curl", "git", "ssh")
 
+# the columns a test writes a rule in, a line each, cells set apart by two spaces or more
+RULE_COLUMNS = ("SOURCE", "CREATED VIA", "APPLIES TO", "POLICY", "POLICY_ID", "RULE", "RULE_ID", "TYPE", "METHOD", "PATH",
+                "DECISION", "PROTOCOLS", "RESOURCES")
+LS_HEAD = "   ".join(RULE_COLUMNS)
+
+
+def sbx_rules(rows: str) -> str:
+    """What `sbx policy ls --json` prints for rules a test writes a line each under
+    LS_HEAD (an indented line is one more host of the rule above), in the shape
+    fixtures/policy-ls.json has from a real sbx. Text under no LS_HEAD is passed as it is:
+    no output, or what sbx prints when it isn't its JSON."""
+    if not rows.startswith(LS_HEAD):
+        return rows
+    rules: list[dict] = []
+    for line in rows.splitlines()[1:]:
+        cells = [c for c in line.strip().split("  ") if c.strip()]
+        cells = [c.strip() for c in cells]
+        if not cells:
+            continue
+        if line[:1].isspace():
+            (host,) = cells
+            rules[-1]["resources"].append(host)
+            if "http_targets" in rules[-1]:
+                rules[-1]["http_targets"].append({"host": host, "path": rules[-1]["http_targets"][0]["path"]})
+            continue
+        c = dict(zip(RULE_COLUMNS, cells, strict=True))
+        r = {"id": c["RULE_ID"], "name": c["RULE_ID"], "policy_id": c["POLICY_ID"],
+             "scope": "global" if c["APPLIES TO"] == "all" else c["APPLIES TO"], "applies_to": c["APPLIES TO"],
+             "resource_type": c["TYPE"], "decision": c["DECISION"], "resources": [c["RESOURCES"]],
+             "layer": c["SOURCE"], "status": "active", "provenance": {"created_via": c["CREATED VIA"]}}
+        if c["TYPE"] == "http":
+            r["methods"] = c["METHOD"].split(",")
+            r["http_targets"] = [{"host": c["RESOURCES"], "path": c["PATH"]}]
+        rules.append(r)
+    return json.dumps({"rules": rules})
+
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item, call):
