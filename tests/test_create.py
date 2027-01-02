@@ -749,6 +749,85 @@ def test_one_interrupted_before_its_repo_is_in_is_removed_as_nothing_clones_it_l
     assert list(workspaces.empties().iterdir()) == []
 
 
+def stop_at(monkeypatch, *cmd):
+    """Ctrl-C while sbx runs cmd. What sbx lists is then as the test says, given the folder it was handed."""
+    from ogun.core import sbx
+    real, seen = sbx.run, {"rows": lambda ws: "", "ws": ""}
+
+    def run(*args, **kw):
+        if args[:2] == ("env", "create"):
+            seen["ws"] = str(args[2]).removesuffix(".sbxenv.yaml")
+        if args[:len(cmd)] == cmd:
+            seen["stopped"] = True
+            raise KeyboardInterrupt
+        if args == ("ls",) and seen.get("stopped"):
+            rows = seen["rows"](seen["ws"])
+            return subprocess.CompletedProcess(args, 1 if rows is None else 0, f"SANDBOX  AGENT  STATUS  WORKSPACE\n{rows}\n", "")
+        return real(*args, **kw)
+
+    monkeypatch.setattr(sbx, "run", run)
+    return seen
+
+
+@pytest.mark.parametrize(("rows", "removed", "kept"), [
+    (lambda ws: f"cl  claude  running  {ws}", True, False),
+    (lambda ws: "", False, False),
+    (lambda ws: "cl  claude  running  /x/older", False, False),   # another of the name: never this create's to remove
+    (lambda ws: None, False, True),                                 # no answer, so it may be there, and need its folder
+], ids=["made", "not made", "another of its name", "sbx doesn't say"])
+def test_one_interrupted_while_sbx_makes_it_is_removed_only_if_it_is_this_creates(recipes, stub, fakes, monkeypatch, capfd, rows,
+                                                                                  removed, kept):
+    stop_at(monkeypatch, "env", "create")["rows"] = rows
+    with pytest.raises(KeyboardInterrupt):
+        cloning(recipes, stub)
+    assert (["rm", "cl"] in [c[:2] for c in fakes.sbx.calls]) is removed
+    assert bool(list(workspaces.empties().iterdir())) is kept
+    assert ("og rm cl" in "".join(capfd.readouterr())) is kept
+
+
+def test_one_interrupted_before_its_record_is_written_is_removed(recipes, stub, fakes, monkeypatch):
+    def stopped(*_a):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(create, "allow_runtime_egress", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        cloning(recipes, stub)
+    assert ["rm", "cl"] in [c[:2] for c in fakes.sbx.calls] and list(workspaces.empties().iterdir()) == []
+
+
+@pytest.mark.parametrize("step", ["ogun.sandbox.base.setup", "ogun.sandbox.create.turn_on_appa"])
+@pytest.mark.parametrize("remote", [True, False])
+def test_one_interrupted_before_its_openappa_is_on_is_removed(recipes, stub, fakes, monkeypatch, step, remote):
+    """Its record doesn't name OpenAPPA yet: kept, its next attach would start plain claude."""
+    def stopped(*_a):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(step, stopped)
+    with pytest.raises(KeyboardInterrupt):
+        if remote:
+            cloning(recipes, stub, appa=True)
+        else:
+            made(recipes, stub, "home", name="cl", images=("ogun-home",), appa=True)
+    assert ["rm", "cl"] in [c[:2] for c in fakes.sbx.calls] and rec("cl") is None
+
+
+def test_one_interrupted_in_its_setup_with_its_repo_in_and_no_openappa_asked_for_is_kept(recipes, stub, fakes, monkeypatch):
+    def stopped(*_a):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("ogun.sandbox.base.setup", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        cloning(recipes, stub)
+    assert ["rm", "cl"] not in [c[:2] for c in fakes.sbx.calls] and rec("cl")
+
+
+@pytest.mark.parametrize("url", ["codecommit::us-east-1://app", "/srv/app.git"])
+def test_a_repo_whose_remote_cant_be_cloned_inside_is_mounted_and_that_is_said(recipes, stub, capfd, url):
+    ok, _, calls = cloning(recipes, stub, url=url)
+    said = "".join(capfd.readouterr())
+    assert ok and not has(calls, "clone-repo.sh") and "can't clone this repo's remote" in said and ".env" in said
+
+
 def test_a_create_sbx_refuses_leaves_no_empty_folder(recipes, stub):
     assert not cloning(recipes, stub, create_fail=True)[0]
     assert list(workspaces.empties().iterdir()) == []

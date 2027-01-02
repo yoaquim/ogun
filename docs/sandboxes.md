@@ -60,8 +60,9 @@ in the sandbox. `og give` hands one over on purpose.
   sandbox, unless something was written in it: then it's kept, and said.
 
 Related repos are still mounted read-only, git-ignored files included. So is the folder of a repo
-with no remote (or only one that is a folder on your Mac): sbx makes its own clone of it, and the
-folder itself is readable inside at `/run/sandbox/source`. A sandbox made before this keeps working as it was made.
+with no remote, or none `ogun` can clone from, which it warns of: a folder on your Mac, or an address
+that needs a git helper (`codecommit::…`). sbx makes its own clone of it, and the folder itself is
+readable inside at `/run/sandbox/source`. A sandbox made before this keeps working as it was made.
 
 ### A folder that isn't a repo
 

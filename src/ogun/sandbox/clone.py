@@ -64,6 +64,13 @@ def source(d: str) -> Source | None:
     return Source(main, urls[main][0], at, more, *who)
 
 
+def warn_mounted(d: str) -> None:
+    """A repo with a remote, none of them one to clone from: said, as its folder is mounted after all."""
+    if _lines(d, "remote"):
+        log.warn(f"  {log.WARNING} og can't clone this repo's remote inside, so its folder is mounted: files git ignores, "
+                 "like a .env, can be read in the sandbox", err=True)
+
+
 def warn_unpushed(d: str) -> None:
     """Commits on the Mac that no remote has, as last fetched or pushed: a clone won't have them."""
     n = int("".join(_lines(d, "rev-list", "--count", "HEAD", "--branches", "--not", "--remotes")) or 0)
@@ -129,6 +136,20 @@ def discard(empty: str) -> None:
         return
     except OSError:
         log.warn(f"  {log.WARNING} kept {log.path(empty)}, the sandbox's empty folder: something was written in it", err=True)
+
+
+def made_on(name: str, empty: str) -> bool:
+    """After a create was stopped: whether sbx made the sandbox all the same, by its empty
+    folder, which no other has. If not, the folder goes; when sbx doesn't say, it stays."""
+    listing = sbx.ls()
+    if listing is None:
+        log.warn(f"  {log.WARNING} sbx ls didn't answer, so '{name}' may have been made; if og ls shows it, remove it:",
+                 fix=log.cmd(f"og rm {name}"), err=True)
+        return False
+    if workspaces.shown(empty, name, listing):
+        return True
+    discard(empty)
+    return False
 
 
 def drop_empty(name: str) -> None:
