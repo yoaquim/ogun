@@ -16,12 +16,15 @@ SANDBOX_HOME = "/home/agent"   # the sandbox user's home, the same in every imag
 
 
 class Source(NamedTuple):
-    """What to clone: the remote, its address, where it goes inside, and the Mac's other
-    addresses for it, each (url or pushurl, remote, address)."""
+    """What to clone: the remote, its address, where it goes inside, the Mac's other
+    addresses for it, each (url or pushurl, remote, address), and who commits there, "" when
+    the Mac's git doesn't say."""
     remote: str
     url: str
     path: str
     more: list[tuple[str, str, str]]
+    name: str = ""
+    email: str = ""
 
 
 def _reachable(url: str) -> bool:
@@ -55,7 +58,8 @@ def source(d: str) -> Source | None:
         push = [_bare(u) for u in _lines(d, "remote", "get-url", "--push", "--all", r)]
         more += [("pushurl", r, u) for u in push if push != us]
     at = f"{SANDBOX_HOME}/{os.path.basename(paths.projects())}/{os.path.basename(top)}"
-    return Source(main, urls[main][0], at, more)
+    who = ("".join(_lines(d, "config", "--get", f"user.{k}")) for k in ("name", "email"))
+    return Source(main, urls[main][0], at, more, *who)
 
 
 def warn_unpushed(d: str) -> None:
@@ -75,8 +79,10 @@ def clone(sb: str, src: Source) -> bool:
     ssh = not re.match(r"https?://", src.url, re.I) and not re.match(r"(ssh://)?git@github\.com[:/]", src.url)
     if ssh and not base.ssh_keys(sb):
         return False
+    # sbx takes the name and email from the workspace's git config, and an empty folder has none
+    who = [("user", k, v) for k, v in (("name", src.name), ("email", src.email)) if v]
     p = sbx.run("exec", sb, "bash", "-lc", (paths.SCRIPTS / SCRIPT).read_text(), SCRIPT, src.path, src.remote, src.url,
-                *(x for m in src.more for x in m), wait="cloning the repo")
+                *(x for m in [*src.more, *who] for x in m), wait="cloning the repo")
     if p.returncode:
         log.err(f"og: couldn't clone {log.shown(src.url)} inside '{sb}':")
         sbx.said(p)

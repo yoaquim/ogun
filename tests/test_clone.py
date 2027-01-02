@@ -180,6 +180,36 @@ def test_the_repo_is_cloned_at_its_default_branch_with_the_macs_other_remotes(lo
     assert [git(at, "remote", "get-url", "--push", r) for r in ("origin", "upstream")] == ["no-push", HTTPS]
 
 
+def test_who_commits_is_the_macs_own_for_that_repo(repo):
+    d = repo(origin=HTTPS)
+    git(d, "config", "user.name", "Mona Lisa")
+    git(d, "config", "user.email", "mona@example.com")
+    s = clone.source(str(d))
+    assert (s.name, s.email) == ("Mona Lisa", "mona@example.com")
+
+
+def test_commits_inside_are_made_as_the_person_on_the_mac(local, home):
+    server, at = local
+    assert clone.clone("box", clone.Source("origin", str(server), str(at), [], "Mona Lisa", "mona@example.com"))
+    subprocess.run(["git", "-C", str(at), "commit", "-q", "--allow-empty", "-m", "two"], check=True)
+    assert git(at, "log", "-1", "--format=%an <%ae>") == "Mona Lisa <mona@example.com>"
+    # for the whole sandbox, as sbx does it, so a provision command's own --global still wins
+    assert "user." not in (at / ".git/config").read_text() and "[user]" not in (at / ".git/config").read_text()
+
+
+def test_a_name_the_sandbox_already_has_is_kept(local, home):
+    server, at = local
+    (home / ".gitconfig").write_text("[user]\n\temail = template@example.com\n")
+    assert clone.clone("box", clone.Source("origin", str(server), str(at), [], "Mona Lisa", "mona@example.com"))
+    assert [git(at, "config", "--global", k) for k in ("user.name", "user.email")] == ["Mona Lisa", "template@example.com"]
+
+
+def test_with_no_name_on_the_mac_none_is_set(local, home):
+    server, at = local
+    assert clone.clone("box", clone.Source("origin", str(server), str(at), []))
+    assert not (home / ".gitconfig").exists()
+
+
 @pytest.mark.parametrize("url", ["git@github.com:octocat/app.git", "ssh://git@github.com/octocat/app.git"])
 def test_an_ssh_github_address_is_cloned_over_https(local, monkeypatch, capfd, url):
     _, at = local
