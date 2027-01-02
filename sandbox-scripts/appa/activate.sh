@@ -23,7 +23,7 @@ fail() { echo "activate: $*" >&2; exit 1; }
 
 mkdir -p "$(dirname "$marker")"; printf '%s\n' "$v" > "$marker"
 if [[ -n "$prov" ]]; then
-    bash -lc "$prov" >/dev/null || fail "the provision command failed"
+    (cd "$ws" 2>/dev/null; bash -lc "$prov" >/dev/null) || fail "the provision command failed"
 fi
 # where sbx mounts its skills store there read-only, a folder OpenAPPA's skill can go in
 "$here/skills.sh" || fail "couldn't make ~/.claude/skills writable for OpenAPPA's skill"

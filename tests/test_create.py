@@ -717,6 +717,7 @@ def test_the_clone_follows_the_token_and_egress_and_comes_before_what_needs_a_ch
     for after in ("provision.sh --all", f"activate.sh {appa_v()} {AT}"):
         assert clone < at(calls, after), after
     assert len([c for c in calls if c[:4] == ["secret", "set", "-f", "github"]]) == 1
+    assert has(calls, f"cd -- {AT} 2>/dev/null; ")   # the provision command starts in the checkout
 
 
 def test_secret_grants_are_in_before_the_clone(recipes, stub, monkeypatch):

@@ -47,8 +47,8 @@ cp "$here/CLAUDE.md" ~/.claude/CLAUDE.md
 cp "$here/settings.json" ~/.claude/settings.json
 ```
 
-- **Where it runs.** `provision` runs inside the sandbox, in a login shell (`bash -lc`), after
-  og's tools and Claude Code are in place, at create, on every attach and with `--sync`. It
+- **Where it runs.** `provision` runs inside the sandbox, in a login shell (`bash -lc`) that
+  starts in the repo's checkout, after og's tools and Claude Code are in place, at create, on every attach and with `--sync`. It
   must be safe to run again.
 - **Its script must be in the sandbox.** A mounted folder keeps its Mac path inside, so the
   same path works on both sides, and a leading `~/` in either setting is your Mac's home.

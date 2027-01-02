@@ -4,6 +4,7 @@ workspace all the same, so og makes an empty one for each sandbox, in its own st
 
 import os
 import re
+import subprocess
 import tempfile
 from pathlib import Path
 from typing import NamedTuple
@@ -39,6 +40,25 @@ def _bare(url: str) -> str:
     return re.sub(r"^(https?://)[^/@]*@", r"\1", url, flags=re.I)
 
 
+def _github_alias(url: str) -> str:
+    """An ssh address whose host is a name for GitHub in the Mac's ssh config (one per account,
+    say) as GitHub's own, since the name means nothing inside. Another server's stays as git
+    has it: what its template sets up goes by that."""
+    m = re.fullmatch(r"ssh://(?:[^/@]+@)?([^/:]+)(?::\d+)?/(.+)", url) or re.fullmatch(r"(?:[^/@:]+@)?([^/:@]+):(?!//)(.+)", url)
+    if not m or m[1].lower() == "github.com":
+        return url
+    try:
+        p = subprocess.run(["ssh", "-G", "--", m[1]], capture_output=True, text=True)
+    except OSError:
+        return url
+    host = next((x.split()[-1].lower() for x in p.stdout.splitlines() if x.startswith("hostname ")), "")
+    return f"git@github.com:{m[2].lstrip('/')}" if host in ("github.com", "ssh.github.com") else url
+
+
+def _given(url: str) -> str:
+    return _github_alias(_bare(url))
+
+
 def _lines(d: str, *args: str) -> list[str]:
     p = init.run_git(d, *args)
     return p.stdout.splitlines() if p.returncode == 0 else []
@@ -48,16 +68,16 @@ def source(d: str) -> Source | None:
     """What a sandbox for d clones: origin, else its first remote on a server; None with none.
     git gives each address as it uses it, a shorthand in the Mac's own config written out."""
     top = "".join(_lines(d, "rev-parse", "--show-toplevel"))
-    urls = {r: [_bare(u) for u in _lines(d, "remote", "get-url", "--all", r) if _reachable(u)] for r in _lines(d, "remote")}
+    urls = {r: [_given(u) for u in _lines(d, "remote", "get-url", "--all", r) if _reachable(u)] for r in _lines(d, "remote")}
     urls = {r: us for r, us in urls.items() if us}
     if not top or not urls:
         return None
     main = "origin" if "origin" in urls else next(iter(urls))
     more = [("url", r, u) for r, us in urls.items() for u in (us[1:] if r == main else us)]
     for r, us in urls.items():
-        push = [_bare(u) for u in _lines(d, "remote", "get-url", "--push", "--all", r)]
+        push = [_given(u) for u in _lines(d, "remote", "get-url", "--push", "--all", r)]
         more += [("pushurl", r, u) for u in push if push != us]
-    at = f"{SANDBOX_HOME}/{os.path.basename(paths.projects())}/{os.path.basename(top)}"
+    at = os.path.join(SANDBOX_HOME, os.path.basename(paths.projects().rstrip("/")), os.path.basename(top))
     who = ("".join(_lines(d, "config", "--get", f"user.{k}")) for k in ("name", "email"))
     return Source(main, urls[main][0], at, more, *who)
 
@@ -86,7 +106,12 @@ def clone(sb: str, src: Source) -> bool:
     if p.returncode:
         log.err(f"og: couldn't clone {log.shown(src.url)} inside '{sb}':")
         sbx.said(p)
-    return p.returncode == 0
+        if ssh:
+            log.note("og sets ssh up for GitHub only: for another server, its template has to, or use an https address", err=True)
+        return False
+    for line in (p.stdout or "").splitlines():
+        log.note(log.shown(line))
+    return True
 
 
 # ── the empty folder sbx gets as the workspace ──

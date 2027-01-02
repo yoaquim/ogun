@@ -235,11 +235,26 @@ def test_a_protected_one_starts_clappa_in_its_clone_turned_on_for_it_with_the_re
     assert fakes.sbx.calls[clappa(fakes.sbx.calls)[0]][-1] == CLONE
 
 
-def test_one_whose_record_is_gone_gets_a_session_but_no_repos_rules(cloned, fakes):
-    """Only the record says which repo it is for: none is guessed."""
+def test_its_provision_command_starts_in_the_clone_and_a_mounted_ones_where_sbx_starts_it(cloned, at, fakes, monkeypatch):
+    monkeypatch.setenv("OG_PROVISION", "./setup.sh")
     go, _, _ = cloned
-    go(recorded=False)
-    assert session_of(fakes.sbx.calls)
+    go()
+    assert ["exec", "box", "bash", "-lc", f"cd -- {CLONE} 2>/dev/null; ./setup.sh"] in fakes.sbx.calls
+    records.remove("box")
+    at[0]()
+    assert ["exec", "box", "bash", "-lc", "./setup.sh"] in fakes.sbx.calls
+
+
+@pytest.mark.parametrize("appa", [False, True], ids=["claude", "clappa"])
+def test_one_whose_record_is_gone_gets_no_session_and_no_repos_rules(cloned, fakes, monkeypatch, appa):
+    """Only the record says which repo it is for, and where the clone is: none is guessed, and
+    a session would start in og's empty folder."""
+    from ogun.sandbox import sandboxes
+    monkeypatch.setattr(sandboxes, "protected", lambda: ["box"] if appa else [])
+    go, _, _ = cloned
+    code, out, err = go(recorded=False)
+    assert code == 1 and not session_of(fakes.sbx.calls) and not clappa(fakes.sbx.calls)
+    assert "can't tell where the repo is inside 'box'" in out + err and "og sh box" in out + err
     assert not any("git-receive-pack" in " ".join(c) for c in fakes.sbx.calls)
 
 

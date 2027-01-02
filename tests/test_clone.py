@@ -80,6 +80,38 @@ def test_an_address_shortened_by_the_macs_git_config_is_written_out(repo):
     assert clone.source(str(d)).url == HTTPS
 
 
+@pytest.fixture
+def ssh_alias(tmp_path, monkeypatch):
+    """The Mac's ssh config: gh-work is GitHub, gh-443 its port 443 host, lab another server."""
+    b = tmp_path / "ssh-bin"
+    b.mkdir()
+    (b / "ssh").write_text('#!/bin/sh\nfor h; do :; done\ncase "$h" in gh-work) h=github.com ;; gh-443) h=ssh.github.com ;; '
+                           'lab) h=git.example.com ;; esac\necho "user git"\necho "hostname $h"\n')
+    (b / "ssh").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{b}{os.pathsep}{os.environ['PATH']}")
+
+
+@pytest.mark.parametrize("url", ["git@gh-work:octocat/app.git", "gh-work:octocat/app.git", "ssh://git@gh-work/octocat/app.git",
+                                 "ssh://git@gh-443:443/octocat/app.git"])
+def test_githubs_name_in_the_macs_ssh_config_is_written_out(repo, ssh_alias, url):
+    d = repo(origin=url, upstream="git@gh-work:acme/app.git")
+    git(d, "remote", "set-url", "--push", "origin", "git@gh-work:octocat/fork.git")
+    s = clone.source(str(d))
+    assert s.url == "git@github.com:octocat/app.git"
+    assert s.more == [("url", "upstream", "git@github.com:acme/app.git"), ("pushurl", "origin", "git@github.com:octocat/fork.git")]
+
+
+@pytest.mark.parametrize("url", ["git@lab:me/app.git", "ssh://git@git.example.com/me/app"])
+def test_another_servers_address_stays_as_git_has_it_for_the_templates_own_setup(repo, ssh_alias, url):
+    assert clone.source(str(repo(origin=url))).url == url
+
+
+@pytest.mark.parametrize("folder", ["~/code/", "~/code//"])
+def test_a_projects_folder_written_with_a_last_slash_names_the_same_clone(repo, home, monkeypatch, folder):
+    monkeypatch.setenv("OG_PROJECTS", folder)
+    assert clone.source(str(repo(origin=HTTPS))).path == "/home/agent/code/app"
+
+
 def test_a_remote_kept_from_pushing_stays_so(repo):
     d = repo(origin=HTTPS, upstream="https://github.com/acme/app.git")
     git(d, "remote", "set-url", "--push", "upstream", "no-push")
@@ -225,6 +257,27 @@ def test_a_clone_that_fails_says_gits_reason(local, tmp_path, capfd):
     assert not clone.clone("box", clone.Source("origin", str(tmp_path / "gone"), str(at), []))
     said = "".join(capfd.readouterr())
     assert "couldn't clone" in said and "does not exist" in said
+
+
+def test_lfs_files_are_left_as_pointers_and_said_as_their_download_may_be_blocked(local, home, capfd):
+    server, at = local
+    assert clone.clone("box", clone.Source("origin", str(server), f"{at}-plain", []))
+    assert "LFS" not in "".join(capfd.readouterr())
+    (server / ".gitattributes").write_text("*.bin filter=lfs -text\n")
+    (server / "a.bin").write_text("pointer\n")
+    git(server, "add", ".")
+    git(server, "commit", "-q", "-m", "two")
+    # git-lfs as a template sets it up, its download blocked
+    (home / ".gitconfig").write_text('[filter "lfs"]\n\trequired = true\n\tsmudge = "test -n \\"$GIT_LFS_SKIP_SMUDGE\\" && cat"\n')
+    assert clone.clone("box", clone.Source("origin", str(server), str(at), []))
+    assert (at / "a.bin").read_text() == "pointer\n" and "git lfs pull" in "".join(capfd.readouterr())
+
+
+def test_a_failed_clone_over_ssh_off_github_says_ogs_keys_are_only_for_github(local, monkeypatch, capfd):
+    _, at = local
+    monkeypatch.setenv("GIT_SSH_COMMAND", "false")
+    assert not clone.clone("box", clone.Source("origin", "git@git.example.com:me/app.git", str(at), []))
+    assert "og sets ssh up for GitHub only" in "".join(capfd.readouterr())
 
 
 def test_an_address_is_never_read_as_an_option(local):
