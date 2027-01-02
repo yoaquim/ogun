@@ -49,7 +49,7 @@ def ex(home, fakes, stand_in, monkeypatch):
     (home / "Projects/personal/fern").mkdir(parents=True)
     stand_in("file", FILE)
 
-    def sbx(extra="", ls_fail=False, rm_fail=False, secret_fail=False, rm_answer=False):
+    def sbx(extra="", ls_fail=False, rm_fail=False, secret_fail=False):
         s = fakes.sbx
         s.clear()
         s.answer(["ls"], stdout=f"NAME STATUS WORKSPACE\nfern running {home}/Projects/personal/fern\n"
@@ -57,8 +57,7 @@ def ex(home, fakes, stand_in, monkeypatch):
         if rm_fail:
             s.answer(["rm"], code=1)
         s.answer(["rm"], has="--force")
-        if not rm_answer:
-            s.answer(["rm"], stderr="error: stdin is not a terminal; use --force to skip confirmation\n", code=1)
+        s.answer(["rm"], stderr="error: stdin is not a terminal; use --force to skip confirmation\n", code=1)
         s.answer(["secret", "ls"], stdout=SECRETS, code=1 if secret_fail else 0)
         return s
 
@@ -323,7 +322,7 @@ def test_a_box_with_files_in_out_survives_removal_an_empty_one_goes_shared_outli
 def test_og_rms_clean_path_removes_the_box_too(ex):
     e, _ = ex
     made("fern")
-    assert remove.rm_clean("fern", force=True) and not (e / "boxes/fern").exists()
+    assert remove.rm_clean("fern") and not (e / "boxes/fern").exists()
 
 
 @pytest.fixture
@@ -343,32 +342,24 @@ def locked_box(ex):
 
 def test_a_box_removal_that_cant_finish_is_reported_never_claimed_and_rm_clean_carries_it(locked_box):
     assert folders.box_rm("fern") == "failed" and (locked_box / "boxes/fern").is_dir()
-    assert not remove.rm_clean("fern", force=True)
+    assert not remove.rm_clean("fern")
 
 
 def test_with_sbx_down_rm_clean_refuses_unknown_is_not_gone(ex):
     e, sbx = ex
     made("fern")
     sbx(rm_fail=True, ls_fail=True)
-    assert not remove.rm_clean("fern", force=True) and (e / "boxes/fern").is_dir()
+    assert not remove.rm_clean("fern") and (e / "boxes/fern").is_dir()
 
 
 def test_a_sandbox_a_good_listing_proves_gone_is_cleaned_though_sbx_rm_failed(ex):
     e, sbx = ex
     made("stale")
     sbx(rm_fail=True)
-    assert remove.rm_clean("stale", force=True) and not (e / "boxes/stale").exists()
+    assert remove.rm_clean("stale") and not (e / "boxes/stale").exists()
 
 
-def test_without_force_sbxs_y_n_is_left_to_ask_unanswered_nothing_goes_answered_it_does(ex):
-    e, sbx = ex
-    made("fern")
-    assert not remove.rm_clean("fern") and (e / "boxes/fern").is_dir()
-    sbx(rm_answer=True)
-    assert remove.rm_clean("fern") and not (e / "boxes/fern").exists()
-
-
-def test_og_rm_force_passes_force_on_a_plain_og_rm_never_forces(og, ex):
+def test_og_rm_force_passes_force_on_a_plain_og_rm_with_no_terminal_removes_nothing(og, ex):
     e, sbx = ex
     made("fern")
     assert og("rm", "fern", "--force")[0] == 0 and not (e / "boxes/fern").exists()
@@ -376,7 +367,7 @@ def test_og_rm_force_passes_force_on_a_plain_og_rm_never_forces(og, ex):
     s = sbx()
     n = len(s.calls)
     assert og("rm", "fern")[0] != 0 and (e / "boxes/fern").is_dir()
-    assert all("--force" not in c for c in s.calls[n:] if c[:1] == ["rm"])
+    assert [c for c in s.calls[n:] if c[:1] == ["rm"]] == []
 
 
 @pytest.mark.parametrize("name", ["../../shared", "shared"])

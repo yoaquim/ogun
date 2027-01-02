@@ -4,18 +4,20 @@ be lost: unsaved work, or a sandbox that doesn't answer the check, keeps it
 cleaned. og's record of changes (og log), and the check that runs inside
 the sandbox (unsafe-probe.sh), run here against real git."""
 
+import io
 import json
 import os
 import re
 import shutil
 import socket
 import subprocess
+import sys
 
 import pytest
 
 from ogun.core import paths, records
 from ogun.exchange import folders
-from ogun.sandbox import remove
+from ogun.sandbox import remove, session
 
 PROBE = remove.PROBE
 
@@ -110,7 +112,7 @@ def test_a_record_that_cant_be_deleted_is_said_with_the_command(home, sb, capfd,
     def locked(_):
         raise PermissionError(13, "Permission denied")
     monkeypatch.setattr(records, "remove", locked)
-    assert remove.rm_clean("run1", force=True)
+    assert remove.rm_clean("run1")
     err = capfd.readouterr().err
     assert "couldn't delete run1's record" in err and "rm -f ~/.local/state/ogun/sandboxes/run1.json" in err
 
@@ -203,6 +205,81 @@ def test_a_plain_rm_whose_check_didnt_run_refuses_too_unknown_work_is_never_none
     assert rms(s) == [] and boxed(e, "run1")
 
 
+class Terminal(io.StringIO):
+    def isatty(self):
+        return True
+
+
+@pytest.fixture
+def busy(sb):
+    """sbx as it is on a Mac: a plain rm refuses a running sandbox, and the check has
+    booted a stopped one by then. Given reasons, the check finds them from its second run on."""
+    def set_(later=""):
+        s = sb[1]()
+        s.clear()
+        s.answer(["ls"], stdout="NAME     STATUS   WORKSPACE\nrun1     running  /w\nstop1    stopped  /w\n")
+        if later:
+            s.answer(["exec"], once=True)
+            s.answer(["exec"], stdout=later + "\n")
+        s.answer(["rm"], has="--force")
+        s.answer(["rm"], stderr="error: sandbox is running; stop it or re-run with --force\n", code=1)
+        return s
+    return sb[0], set_
+
+
+@pytest.mark.parametrize("name", ["run1", "stop1"])
+def test_a_clean_one_goes_after_a_yes_running_or_stopped(og, busy, monkeypatch, name):
+    e, set_ = busy
+    s = set_()
+    box(name)
+    monkeypatch.setattr(sys, "stdin", Terminal("y\n"))
+    code, out, err = og("rm", name)
+    assert code == 0 and f"removed {name}" in out + err and not boxed(e, name)
+    assert rms(s) == [["rm", name, "--force"]]
+
+
+@pytest.mark.parametrize("answer", ["n\n", "\n", ""])
+def test_anything_but_a_yes_keeps_it(og, busy, monkeypatch, answer):
+    e, set_ = busy
+    s = set_()
+    box("run1")
+    monkeypatch.setattr(sys, "stdin", Terminal(answer))
+    code, out, err = og("rm", "run1")
+    assert code == 1 and "nothing removed" in out + err and rms(s) == [] and boxed(e, "run1")
+
+
+def test_with_no_terminal_to_ask_at_nothing_goes_and_if_clean_is_named(og, busy):
+    e, set_ = busy
+    s = set_()
+    box("run1")
+    code, _, err = og("rm", "run1", stdin="y\n")
+    assert code == 1 and re.search(r"no terminal to ask at.*og rm run1 --if-clean", err, re.S)
+    assert rms(s) == [] and boxed(e, "run1")
+
+
+@pytest.mark.parametrize("why", ["a terminal is open in it (attach, ogun sh or ssh)", "/w: 1 unpushed commit(s)"])
+def test_what_turned_up_while_the_question_waited_keeps_it(og, busy, monkeypatch, why):
+    e, set_ = busy
+    s = set_(later=why)
+    box("run1")
+    monkeypatch.setattr(sys, "stdin", Terminal("y\n"))
+    code, out, err = og("rm", "run1")
+    assert code == 1 and why in out + err and rms(s) == [] and boxed(e, "run1")
+
+
+def test_attachs_rm_removes_a_clean_one_without_asking_and_keeps_one_in_use(busy):
+    e, set_ = busy
+    s = set_()
+    box("run1")
+    session.remove_after("run1")
+    assert rms(s) == [["rm", "run1", "--force"]] and not boxed(e, "run1")
+    s = set_(later="a terminal is open in it (attach, ogun sh or ssh)")
+    remove.unsafe_reasons("run1")
+    n = len(rms(s))
+    session.remove_after("run1")
+    assert len(rms(s)) == n
+
+
 def test_attachs_rm_gets_a_reason_to_keep_it_from_the_same_failed_check(sb):
     _, set_ = sb
     set_(code=1)
@@ -243,7 +320,7 @@ def test_if_clean_and_a_forced_removal_still_succeed_there_but_claim_and_record_
     code, out, err = og("rm", "nosuch1", "--if-clean")
     assert code == 0 and "nothing to remove" in out + err and "removed" not in out + err
     capfd.readouterr()
-    assert remove.rm_clean("nosuch1", force=True) and "removed" not in "".join(capfd.readouterr())
+    assert remove.rm_clean("nosuch1") and "removed" not in "".join(capfd.readouterr())
     f = paths.state_dir() / "og.log"
     assert not f.exists() or f.read_text() == ""
 
@@ -481,6 +558,12 @@ def test_idle_ok_counts_sessions_at_work_or_a_person_never_an_idle_one(probe, jo
     run, *_ = probe
     out = run("--idle-ok", jobs=jobs, tty=tty)
     assert out.startswith(want) if want else out == ""
+
+
+def test_a_plain_rm_counts_an_open_terminal_too_never_claudes_own(probe):
+    run, *_ = probe
+    assert run() == ""
+    assert run(tty="pts/0").startswith("a terminal is open in it")
 
 
 def test_stopped_asks_only_git(probe):

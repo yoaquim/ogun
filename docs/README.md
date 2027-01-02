@@ -123,7 +123,7 @@ Flags for a bare `ogun` or `ogun <name>`:
 | `--item <vault item>` | the exact token item; its name gives the owner |
 | `--name <name>` | sandbox name, overriding the directory's |
 | `--sync` | re-run setup and the skills mirror, and read the GitHub token from 1Password again, before attaching |
-| `--rm` | remove the sandbox when you exit Claude (same refusals as `ogun rm`) |
+| `--rm` | remove the sandbox when you exit Claude (same refusals as `ogun rm`, no y/N) |
 | `--appa` | protect a new sandbox's sessions with OpenAPPA ([OpenAPPA](appa.md)); a template can ask with `# appa: on` |
 | `--no-attach` | create without attaching |
 

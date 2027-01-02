@@ -3,6 +3,7 @@ The one removal path (rm_clean) is also what a failed create and an attach's --r
 
 import re
 import subprocess
+import sys
 
 from ogun.core import boxes, log, naming, paths, records, sbx
 from ogun.exchange import folders, journals
@@ -37,26 +38,23 @@ def gone(name: str) -> bool:
     return out is not None and name not in _names(out)
 
 
-def rm_clean(name: str, force: bool = False, known_gone: bool = False) -> bool:
+def rm_clean(name: str, known_gone: bool = False) -> bool:
     """Remove a sandbox, then its folder and create record. The cleanup runs when
     sbx removed it or it's PROVEN already gone, so one that failed can be retried.
 
-    force: only from a caller that has confirmed (og rm --force, a failed create).
-    sbx's own --force skips its y/N (which it refuses with no terminal) and its
-    in-use check, so a plain og rm keeps both and never cuts an open ssh or
-    attach. sbx's words show only for its y/N, or when a forced rm failed.
+    Only for a caller that has settled it: og's own check found nothing to lose, the
+    user said --force, or the create failed. sbx gets its --force, which skips its
+    y/N and its in-use check, since without it sbx refuses any running sandbox, and
+    og's check has just booted a stopped one. sbx's words show only when it failed.
 
     known_gone: the caller just saw sbx list no such sandbox, so there's no sbx
     rm to run (and no "not found" from it), only what it left to clean."""
     if known_gone:
         p = subprocess.CompletedProcess(["sbx", "rm", name], 1, "", "")
-    elif force:
-        p = sbx.run("rm", name, "--force", wait=f"removing {name}")
     else:
-        p = sbx.run("rm", name, show=True)
+        p = sbx.run("rm", name, "--force", wait=f"removing {name}")
     if p.returncode != 0 and not known_gone and not gone(name):
-        if force:
-            sbx_said(f"og rm: sbx couldn't remove {name}:", p)
+        sbx_said(f"og rm: sbx couldn't remove {name}:", p)
         return False
     if p.returncode != 0 and not folders.leftovers(name):
         # gone, and nothing of it left: what was asked for is already true, but
@@ -140,14 +138,46 @@ def rm_if_clean(name: str) -> int:
     if any(why):
         print("kept: " + "; ".join(w for w in why if w))
         return 3
-    return 0 if rm_clean(name, force=True) else 1
+    return 0 if rm_clean(name) else 1
+
+
+def _refused(name: str) -> bool:
+    """Whether the check found a reason to keep it, each one said."""
+    why = unsafe_reasons(name)
+    if not why:
+        return False
+    log.err(f"og rm: '{name}' has work that would be lost, or is in use (below) — save it, or remove it anyway:",
+            fix=log.cmd(f"og rm {name} --force"))
+    for line in why:
+        log.note(line, err=True)
+    log.note(f"to fetch its commits on the host: {log.cmd(f'git fetch sandbox-{name}')}", err=True)
+    return True
+
+
+def _confirmed(name: str) -> bool:
+    """The check, a yes at the terminal, and the check again: the question can wait for
+    hours, and a session opened or work left meanwhile would go with the sandbox."""
+    if _refused(name):
+        return False
+    if not sys.stdin.isatty():
+        log.err("og rm: no terminal to ask at, so nothing was removed; to remove it only if nothing would be lost, run:",
+                fix=log.cmd(f"og rm {name} --if-clean"))
+        return False
+    try:
+        answer = input(f"remove {name} for good? [y/N] ")
+    except EOFError:
+        answer = ""
+    if answer.strip().lower() not in ("y", "yes"):
+        log.info("nothing removed")
+        return False
+    return not _refused(name)
 
 
 RM_USAGE = "<name> [--force | --if-clean]"
 RM_HELP = dict(
     about="Remove a sandbox and its folder in the exchange, without losing work.",
     forms=[
-        ("og rm <name>", "after a check for unsaved work; sbx asks before it removes"),
+        ("og rm <name>", "after a check for unsaved work and open terminals, and a y/N"),
         ("og rm <name> --force", "no check and no question, even while it's in use"),
         ("og rm <name> --if-clean", "only when no work or live session would be lost; says why when kept"),
     ],
@@ -194,14 +224,6 @@ def rm(args: list[str]) -> int:
     if was and not folders.leftovers(name):
         log.err(f"og rm: no sandbox '{name}'; to see yours, run:", fix=log.cmd("og ls"))
         return 1
-    if not force:
-        # one that exists but doesn't answer the check stays refused
-        why = [] if was else unsafe_reasons(name)
-        if why:
-            log.err(f"og rm: '{name}' has work that would be lost (below) — save it, or remove it anyway:",
-                    fix=log.cmd(f"og rm {name} --force"))
-            for line in why:
-                log.note(line, err=True)
-            log.note(f"to fetch its commits on the host: {log.cmd(f'git fetch sandbox-{name}')}", err=True)
-            return 1
-    return 0 if rm_clean(name, force, known_gone=was) else 1
+    if not (force or was or _confirmed(name)):
+        return 1
+    return 0 if rm_clean(name, known_gone=was) else 1

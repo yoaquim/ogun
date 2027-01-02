@@ -116,7 +116,7 @@ def skills() -> bool:
 
 def fail_removed(name: str) -> None:
     from ogun.sandbox import remove
-    if not remove.rm_clean(name, True):
+    if not remove.rm_clean(name):
         log.warn(f"  {log.WARNING} could not remove '{name}'; do it now:", fix=log.cmd(f"og rm {name} --force"))
 
 
