@@ -30,7 +30,9 @@ fi
 [[ -f "$HOME/.claude/settings.json" ]] || echo '{}' > "$HOME/.claude/settings.json"
 [[ -d "$HOME/.claude/skills" && ! -L "$HOME/.claude/skills" ]] || fail "$HOME/.claude/skills is still a link; OpenAPPA can't add its skill"
 
-appa plugin install claude-code --no-agent-yell --json --revision "$v" >/dev/null || fail "appa plugin install claude-code failed"
+# with --json its reason for a failure is on stdout
+said=$(appa plugin install claude-code --no-agent-yell --json --revision "$v") \
+    || fail "appa plugin install claude-code failed: $(jq -r '.error.message // .' <<<"$said" 2>/dev/null || printf '%s' "$said")"
 [[ -x "$data/bin/appa" && -f "$conf/appa.toml" && -f "$data/clappa.settings.json" ]] || fail "the plugin install left no runtime, policy or clappa settings"
 
 jq '(.hooks // {}) | with_entries(.value |= map(select(any(.hooks[]?; (.command // "") | endswith("/appa")))))
