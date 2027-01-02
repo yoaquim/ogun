@@ -37,6 +37,18 @@ def test_a_record_left_by_an_earlier_sandbox_of_the_name_is_not_believed(home, n
     assert workspaces.folder("box", listing(now)) == "/x/My"
 
 
+@pytest.mark.parametrize("now", ["/x/My, /x/My Project", "/x/My Other, /x/My Project", "/x/My Other,  /x/My Project  8080/tcp"])
+def test_a_record_naming_only_a_second_mount_is_not_believed(home, now):
+    """The old folder mounted beside the new one: the first is the one the sandbox is for."""
+    record("/x/My Project")
+    assert workspaces.folder("box", listing(now)) == "/x/My"
+
+
+def test_ports_listed_before_the_path_dont_hide_it(home):
+    record("/x/My Project")
+    assert workspaces.folder("box", listing("8080/tcp, 9090/tcp  /x/My Project, /w/other")) == "/x/My Project"
+
+
 @pytest.mark.parametrize("after", [", /w/other", "  8080/tcp", " "])
 def test_what_follows_the_path_in_its_row_doesnt_hide_it(home, after):
     record("/x/My Project")

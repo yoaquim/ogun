@@ -14,9 +14,11 @@ def _recorded(name: str) -> str:
 
 
 def _shown(ws: str, name: str, listing: str) -> bool:
-    """Whether the sandbox's row has all of ws, up to a comma, a gap or the row's end."""
+    """Whether ws is the first path in the sandbox's row, up to a comma, a gap or the row's
+    end. The paths after it are only mounted too, and may be another repo's."""
     row = next((x for x in listing.splitlines() if x.split()[:1] == [name]), "")
-    return bool(re.search(r"\s" + re.escape(ws) + r"(?=,|\s{2,}|\s*$)", row))
+    first = re.search(r"\s(/.*)", row)
+    return bool(first and re.match(re.escape(ws) + r"(?=,|\s{2,}|\s*$)", first[1]))
 
 
 def folder(name: str, listing: str) -> str:
