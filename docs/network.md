@@ -67,7 +67,9 @@ It isn't a seal: the address of a `GET` can itself carry a little data, and the 
 sees every address asked for (the same leak as a stranger's S3 bucket, [below](#what-the-baseline-leaves-out)). So keep it for
 sites you'd trust with that. One kind of host is refused: those sbx gives the sandbox in full with
 its kit, the agent's own (Claude's API among them). The agent posts to them, and a reading-only rule
-there refuses what it sends, so `ogun net` allows nothing and says why. If the same sandbox already has the whole site allowed, that rule
+there refuses what it sends, so `ogun net` allows nothing and says why (a pattern covering one is refused too, and so is
+any reading-only allow while sbx's rules can't be read, since og can't tell). A reading-only host in a repo's registry
+`egress` is held to the same: it isn't set, and the attach says so. If the same sandbox already has the whole site allowed, that rule
 still lets everything through; `ogun allow` says so, with its removal line.
 
 Template recipes declare the extra domains their build downloads from, allowed for the
