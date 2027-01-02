@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import REAL_GIT
+from conftest import FIXTURES, LS_HEAD, REAL_GIT, sbx_rules
 from ogun.core import naming
 from ogun.net import allow, baseline, egress, netcmd, policy, pushrules, ruletable
 from ogun.sandbox import create, session
@@ -108,8 +108,6 @@ def test_a_refusal_with_no_command_named_is_og_policys(fakes, capfd):
 
 # ── og policy: the baseline, each sandbox's pushes, sbx's default rules, the agent ──
 
-# sbx's real `policy ls --wide` layout
-LS_HEAD = "SOURCE   CREATED VIA   APPLIES TO   POLICY   POLICY_ID   RULE   RULE_ID   TYPE   METHOD   PATH   DECISION   PROTOCOLS   RESOURCES"
 LS_ROW = "  network  -  -  allow  tcp"
 
 
@@ -117,89 +115,114 @@ def rule(scope: str, res: str, via: str = "added", row: str = LS_ROW) -> str:
     return f"local    {via}  {scope}  -  pol  -  id{row}  {res}"
 
 
-# the layout since sbx added a STATUS column, and a row as sbx pads it
-LS_HEAD_STATUS = LS_HEAD.replace("PROTOCOLS   RESOURCES", "PROTOCOLS   STATUS                       RESOURCES")
-WITH_STATUS = f"""{LS_HEAD_STATUS}
-local    added         all                          -        p1          -      id1       network   -          -                       allow      tcp         active                       deb.debian.org
-{" " * 90}
-local    added         sandbox:cub                  -        p2          -      id2       http      GET,HEAD   /**                     allow      -           inactive (another rule wins)   dl.example.com
-                                                                                                                                                                 mirror.example.com
-kit      provisioned   sandbox:cub                  -        p0          kit:cub   id0    network   -          -                       allow      tcp         active                       api.anthropic.com:443
-"""
-WITHOUT_STATUS = f"""{LS_HEAD}
+# sbx answering with a rule og can't place: none of the fields og reads but its id
+UNREAD = '{"rules": [{"id": "id1"}]}'
+
+
+def read(fakes, out: str, code: int = 0) -> list[dict] | None:
+    fakes.sbx.clear()
+    fakes.sbx.answer(["policy", "ls"], stdout=out, code=code)
+    return ruletable.read_rules()
+
+
+def test_the_rules_are_read_from_sbxs_json_as_a_real_sbx_prints_it(fakes):
+    rules = read(fakes, (FIXTURES / "policy-ls.json").read_text())
+    assert fakes.sbx.calls == [["policy", "ls", "--json"]]
+    # a filesystem rule is no network rule; every other one is there, in sbx's order
+    assert [(r["id"][:8], r["scope"], r["via"], r["type"], r["decision"]) for r in rules] == [
+        ("default-", "all", "default", "network", "allow"),
+        ("b6996592", "all", "added", "network", "allow"),
+        ("7fd64adf", "all", "added", "http", "allow"),
+        ("2eeba0e3", "sandbox:cub", "provisioned", "network", "allow"),
+        ("9d8a55d3", "sandbox:cub", "added", "http", "allow"),
+        ("f9ae4f7f", "sandbox:fern", "approval", "http", "allow"),
+        ("default-", "all", "-", "network", "deny"),
+    ]
+    by = {r["id"][:8]: r for r in rules[1:6]}
+    assert (by["b6996592"]["method"], by["b6996592"]["path"], by["b6996592"]["res"]) == ("-", "-", ["deb.debian.org"])
+    assert (by["7fd64adf"]["method"], by["7fd64adf"]["path"], by["7fd64adf"]["res"]) == ("GET,HEAD", "/**", ["registry.npmjs.org"])
+    assert (by["9d8a55d3"]["method"], by["9d8a55d3"]["path"]) == ("POST", "/me/app.git/git-receive-pack")
+    assert ruletable.push_of(by["9d8a55d3"]) == "me/app"
+
+
+def test_a_rule_of_several_hosts_is_one_rule_holding_them_all(fakes):
+    # the rule sbx's kit gives a sandbox for Claude: seven hosts, one id
+    kit = next(r for r in read(fakes, (FIXTURES / "policy-ls.json").read_text()) if r["via"] == "provisioned")
+    assert kit["res"] == ["api.anthropic.com:443", "platform.claude.com:443", "downloads.claude.ai:443", "claude.com:443",
+                          "code.claude.com:443", "mcp-proxy.anthropic.com:443", "bridge.claudeusercontent.com:443"]
+    assert (kit["method"], kit["path"]) == ("-", "-")
+
+
+def test_the_rows_a_test_writes_read_as_the_rules_they_say(fakes):
+    assert read(fakes, sbx_rules(f"""{LS_HEAD}
 local  added  all  -  p1  -  id1  network  -  -  allow  tcp  deb.debian.org
 local  added  sandbox:cub  -  p2  -  id2  http  GET,HEAD  /**  allow  -  dl.example.com
                                                            mirror.example.com
 kit  provisioned  sandbox:cub  -  p0  kit:cub  id0  network  -  -  allow  tcp  api.anthropic.com:443
-"""
-THREE_RULES = [
-    {"scope": "all", "via": "added", "id": "id1", "type": "network", "method": "-", "path": "-", "decision": "allow", "res": ["deb.debian.org"]},
-    {"scope": "sandbox:cub", "via": "added", "id": "id2", "type": "http", "method": "GET,HEAD", "path": "/**", "decision": "allow",
-     "res": ["dl.example.com", "mirror.example.com"]},
-    {"scope": "sandbox:cub", "via": "provisioned", "id": "id0", "type": "network", "method": "-", "path": "-", "decision": "allow",
-     "res": ["api.anthropic.com:443"]},
-]
-
-
-@pytest.mark.parametrize("table", [WITH_STATUS, WITHOUT_STATUS], ids=["with STATUS", "without"])
-def test_the_rule_table_reads_the_same_whichever_columns_sbx_prints(fakes, table):
-    # by the header's names: a column sbx adds, a status of several words, a padded row
-    fakes.sbx.answer(["policy", "ls"], stdout=table)
-    assert ruletable.read_rules() == THREE_RULES
-
-
-def test_a_rule_of_another_type_is_left_out_and_no_table_is_no_rules(fakes):
-    fakes.sbx.answer(["policy", "ls"], stdout=f"{LS_HEAD_STATUS}\nlocal  added  all  -  p1  -  id1  filesystem  -  -  allow  -  active  /tmp\n",
-                     once=True)   # earlier answers win: this one only for the next call
-    assert ruletable.read_rules() == []
-    fakes.sbx.answer(["policy", "ls"], stdout="")
-    assert ruletable.read_rules() == []
-
-
-def test_a_cell_is_found_by_its_columns_name_wherever_sbx_puts_the_column(fakes):
-    # a column og doesn't read among those it does, and two it does read changed places
-    fakes.sbx.answer(["policy", "ls"], stdout="""CREATED VIA  APPLIES TO  RULE_ID  OWNER  DECISION  TYPE  PATH  METHOD  RESOURCES  PROTOCOLS
-added  all  id1  me  allow  network  -  -  deb.debian.org  tcp
-added  sandbox:cub  id2  me  allow  http  /**  GET,HEAD  dl.example.com  -
-""")
-    assert ruletable.read_rules() == [
+""")) == [
         {"scope": "all", "via": "added", "id": "id1", "type": "network", "method": "-", "path": "-", "decision": "allow", "res": ["deb.debian.org"]},
         {"scope": "sandbox:cub", "via": "added", "id": "id2", "type": "http", "method": "GET,HEAD", "path": "/**", "decision": "allow",
-         "res": ["dl.example.com"]},
+         "res": ["dl.example.com", "mirror.example.com"]},
+        {"scope": "sandbox:cub", "via": "provisioned", "id": "id0", "type": "network", "method": "-", "path": "-", "decision": "allow",
+         "res": ["api.anthropic.com:443"]},
     ]
 
 
-def test_a_row_is_any_line_under_the_header_whatever_its_first_cell_starts_with(fakes):
-    # the id first, starting with a digit or a capital: a row all the same, and one that doesn't fit is unread
-    head = "RULE_ID  CREATED VIA  APPLIES TO  TYPE  METHOD  PATH  DECISION  RESOURCES"
-    fakes.sbx.answer(["policy", "ls"], stdout=f"{head}\n9ae9e078  added  all  network  -  -  deny  ads.example\n\nA63c144b  added  all  network  -  -  allow  deb.debian.org\n",
-                     once=True)
-    assert [(r["id"], r["decision"]) for r in ruletable.read_rules()] == [("9ae9e078", "deny"), ("A63c144b", "allow")]
-    fakes.sbx.answer(["policy", "ls"], stdout=f"{head}\n9ae9e078  added  all  network  -  -  deny  ads.example\n3 rules shown\n")
-    assert ruletable.read_rules() is None
+def test_no_rules_and_no_output_are_no_rules(fakes):
+    assert read(fakes, '{"rules": []}') == []
+    assert read(fakes, "") == []
 
 
-@pytest.mark.parametrize("table", [
-    WITHOUT_STATUS.replace("mirror.example.com", "mirror.example.com  more"),   # a further resource with a cell beside it
-    WITH_STATUS.replace("   TYPE   ", "   KIND   "),                       # a column og needs, renamed
-    WITH_STATUS.replace("   active   ", "   ", 1),                           # a row with a cell fewer than the header
-    "\n".join(WITHOUT_STATUS.splitlines()[1:]) + "\n",                      # rows under no header
-    WITHOUT_STATUS.replace("local  added  all", "       added  all"),            # the first row's first cell blank
-    WITHOUT_STATUS.replace("network", "filesystem", 1).replace("local  added  sandbox:cub", "       added  sandbox:cub"),   # …one under a rule og leaves out
-    f"{LS_HEAD}\n   stray.example.com\n" + "\n".join(WITHOUT_STATUS.splitlines()[1:]) + "\n",   # a further resource of no row
-    "ID  TYPE  DECISION  RESOURCES\n9ae9e078  network  deny  ads.example\n",   # no header og knows, rows no lowercase start gives away
-    "Error: the daemon is restarting\n",                                      # text that is no table
-], ids=["a further resource of two cells", "a needed column gone", "a short row", "no header", "a blank first cell",
-        "a blank first cell under a rule left out", "a further resource under no row", "an unknown header", "text, no table"])
-def test_a_table_og_cant_place_is_unread_never_an_empty_list(fakes, table):
-    fakes.sbx.answer(["policy", "ls"], stdout=table)
-    assert ruletable.read_rules() is None
+def one_rule(**change) -> str:
+    r = {"id": "id1", "applies_to": "sandbox:cub", "resource_type": "http", "decision": "allow", "resources": ["a.example"],
+         "provenance": {"created_via": "added"}, "methods": ["GET"], "http_targets": [{"host": "a.example", "path": "/**"}]}
+    r.update(change)
+    return json.dumps({"rules": [{k: v for k, v in r.items() if v is not None}]})
+
+
+def test_one_rule_as_sbx_prints_it_is_read(fakes):
+    assert read(fakes, one_rule()) == [{"scope": "sandbox:cub", "via": "added", "id": "id1", "type": "http", "method": "GET",
+                                       "path": "/**", "decision": "allow", "res": ["a.example"]}]
+
+
+@pytest.mark.parametrize("out", [
+    "Error: the daemon is restarting\n",
+    "[]",
+    '{"policies": []}',
+    '{"rules": {}}',
+    '{"rules": ["id1"]}',
+    one_rule(id=None),
+    one_rule(id=7),
+    one_rule(applies_to=None),
+    one_rule(applies_to="cub"),
+    one_rule(resource_type=None),
+    one_rule(decision="maybe"),
+    one_rule(resources="a.example"),
+    one_rule(resources=[]),
+    one_rule(resources=["a.example", 7]),
+    one_rule(methods="GET"),
+    one_rule(methods=[]),
+    one_rule(http_targets=None),
+    one_rule(http_targets=[{"host": "a.example"}]),
+    one_rule(http_targets=[{"host": "a.example", "path": "/a"}, {"host": "a.example", "path": "/b"}]),
+    one_rule(provenance="added"),
+    one_rule(resource_type="filesystem:read", resources=None),
+], ids=["text, no JSON", "a list", "no rules key", "rules no list", "a rule no object", "no id", "an id no string", "no scope",
+        "a scope og doesn't know", "no type", "a decision og doesn't know", "resources no list", "no resources",
+        "a resource no string", "methods no list", "an http rule of no method", "an http rule of no target",
+        "a target of no path", "two paths in one rule", "provenance no object", "a rule og leaves out, malformed"])
+def test_json_og_cant_place_is_unread_never_an_empty_list(fakes, out):
+    assert read(fakes, out) is None
+
+
+def test_sbx_failing_is_unread(fakes):
+    assert read(fakes, '{"rules": []}', code=1) is None
 
 
 def policy_sbx(fakes, *, get="false\n", rules="", listing="", back=None, rm_fail=False):
     """sbx as og policy reads it. back: the default rules sbx still has (None: every one)."""
     s = agent(fakes, get)
-    s.answer(["policy", "ls"], stdout=rules)
+    s.answer(["policy", "ls"], stdout=sbx_rules(rules))
     s.answer(["ls"], stdout=listing)
     if back is not None:
         for r in back:
@@ -453,7 +476,7 @@ def web(home, registry, fakes, monkeypatch):
             a.write_text(approved)
         s = fakes.sbx
         s.clear()
-        s.answer(["policy", "ls"], stdout=rules)
+        s.answer(["policy", "ls"], stdout=sbx_rules(rules))
         s.answer(["ls"], stdout=listing)
         s.answer(["settings", "get"], stdout="false\n")
         s.answer(["policy", "inspect"], code=1)
@@ -487,7 +510,7 @@ def recorded(web, host, write) -> bool:
 
 
 def erule(id_, type_, method, path, host, decision="allow", scope="sandbox:box") -> str:
-    return f"{LS_HEAD}\nlocal  added  {scope}  -  p1  -  {id_}  {type_}  {method}  {path}  {decision}  -  {host}\n"
+    return sbx_rules(f"{LS_HEAD}\nlocal  added  {scope}  -  p1  -  {id_}  {type_}  {method}  {path}  {decision}  -  {host}\n")
 
 
 def rm_id(id_) -> list[str]:
@@ -721,7 +744,7 @@ def cub(fakes, home):
                 s.answer(["policy", "check", "network", *scope, "--json", host], stdout=out, code=code)
         s.answer(["policy", "check"], stdout='{"allowed": false, "deny_kind": "implicit", '
                                              '"reason": "No matching allow rule (default deny)", "target": "x:443"}', code=1)
-        s.answer(["policy", "ls"], stdout=rules, code=1 if pls_fail else 0)
+        s.answer(["policy", "ls"], stdout=sbx_rules(rules), code=1 if pls_fail else 0)
         s.answer(["policy", "deny"], code=1 if deny_fail else 0)
         s.answer(["policy", "inspect"], code=1 if gone else 0)
         s.answer(["policy", "rm"], code=1 if rm_fail else 0)
@@ -815,8 +838,8 @@ def test_a_domain_a_block_also_covers_is_allowed_with_a_line_saying_the_block_wi
     assert code == 0 and "api.example.com is also blocked" in out + err and "og net --all '*.example.com' --rm" in out + err
 
 
-def test_an_allow_with_a_table_og_cant_place_is_set_and_says_other_rules_werent_checked(og, cub):
-    s = cub(rules=f"{H_}\nlocal  added  all  -  local-policy  -  id1  network  -  -  deny  tcp  *.example.com\n".replace("   TYPE   ", "   KIND   "))
+def test_an_allow_with_rules_og_cant_place_is_set_and_says_other_rules_werent_checked(og, cub):
+    s = cub(rules=UNREAD)
     code, out, err = og("allow", "cub", "api.example.com")
     assert code == 0 and ["policy", "allow", "network", "--sandbox", "cub", "api.example.com"] in acted(s)
     assert "couldn't read sbx's rules" in out + err and "api.example.com" in err and "also blocked" not in out + err
@@ -1115,11 +1138,11 @@ def test_rm_takes_back_a_domains_rules_by_id_read_only_too_no_y_n_for_a_sandbox_
     assert acted(s) == [rm_net("id2"), rm_net("id3"), rm_net("id1", sb="")]
 
 
-def test_a_table_og_cant_place_shows_and_removes_nothing_and_says_it_couldnt_read_the_rules(og, cub):
-    s = cub(rules=NET_RULES.replace("   TYPE   ", "   KIND   "))
+def test_rules_og_cant_place_show_and_remove_nothing_and_says_it_couldnt_read_the_rules(og, cub):
+    s = cub(rules=UNREAD)
     for args in (["cub"], ["cub", "docs.example.com", "--rm"]):
         code, out, err = og("net", *args)
-        # sbx answered; it is og that can't place the table, so og doesn't say sbx failed
+        # sbx answered; it is og that can't place what it printed, so og doesn't say sbx failed
         assert code == 1 and "couldn't read sbx's rules" in out + err and "failed" not in out + err
         assert "docs.example.com" not in out
     assert acted(s) == []
@@ -1322,7 +1345,7 @@ def test_a_host_with_only_read_only_http_rules_is_a_yes_read_exit_0(og, cub):
 
 
 def test_a_host_whose_rules_og_cant_read_is_exit_1_never_a_no_the_answers_before_it_shown(og, cub):
-    cub(rules=f"{LS_HEAD}\nlocal  added  all  -  p1  -  id1  http  GET,HEAD  /**  allow  -  docs.docker.com\n".replace("   TYPE   ", "   KIND   "))
+    cub(rules=UNREAD)
     code, out, err = og("net", "cub", "api.github.com", "docs.docker.com", "--check")
     assert code == 1 and "couldn't read sbx's rules" in out + err and "docs.docker.com" in err
     assert re.search(r"(?m)^api.github.com +yes +all$", out + err) and not re.search(r"(?m)^docs.docker.com +no", out + err)

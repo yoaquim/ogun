@@ -8,6 +8,7 @@ import re
 
 import pytest
 
+from conftest import LS_HEAD, sbx_rules
 from ogun.core import paths
 from ogun.net import baseline
 from ogun.sandbox import health
@@ -197,13 +198,13 @@ DIAG = {"version": "1.0", "checks": [
 def baseline_rules(drop=lambda line: False) -> str:
     """The baseline as og policy sets it: a network rule a host, an http rule a read-only one."""
     b = baseline.baseline_lists()
-    rows = ["SOURCE   CREATED VIA   APPLIES TO   POLICY   POLICY_ID   RULE   RULE_ID   TYPE   METHOD   PATH   DECISION   PROTOCOLS   RESOURCES"]
+    rows = [LS_HEAD]
     rows += [f"local  added  all  -  p1  -  id-{h}  network  -  -  allow  tcp  {h}" for h in b["domains"] if h]
     for r in b["http"]:
         h, _, rest = r.partition("=")
         m, _, path = rest.partition("=")
         rows.append(f"local  added  all  -  p1  -  id-{h}  http  {m}  {path or '/**'}  allow  -  {h}")
-    return "\n".join(x for x in rows if not drop(x)) + "\n"
+    return sbx_rules("\n".join(x for x in rows if x == LS_HEAD or not drop(x)) + "\n")
 
 
 @pytest.fixture
@@ -221,16 +222,6 @@ def doctor(fakes, home, og):
         writes = [c for c in s.calls if c[:2] == ["settings", "set"] or c[:2] in (["policy", "allow"], ["policy", "rm"])]
         return code, out + err, writes
     return run
-
-
-def test_doctor_finds_the_baseline_in_a_table_with_a_status_column(doctor, monkeypatch):
-    plain = baseline_rules()
-    head, *rows = plain.splitlines()
-    table = "\n".join([head.replace("PROTOCOLS   RESOURCES", "PROTOCOLS   STATUS   RESOURCES"),
-                       *(r.rsplit("  ", 1)[0] + "  active  " + r.rsplit("  ", 1)[1] for r in rows)]) + "\n"
-    monkeypatch.setattr("test_health.baseline_rules", lambda drop=None: table)
-    code, out, _ = doctor()
-    assert code == 0 and "baseline: in place" in out
 
 
 def test_doctor_all_well_sbxs_checks_an_update_with_brews_command_then_ogs_exit_0_nothing_changed(doctor):
