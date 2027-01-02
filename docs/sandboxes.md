@@ -42,7 +42,7 @@ in the sandbox. `og give` hands one over on purpose.
 
 - It clones `origin`, or the first remote on a server when there is no `origin`, at the remote's
   default branch. Your other remotes and push addresses are added, without any user or token an
-  address holds.
+  address holds. An address that is a folder on your Mac is left out.
 - Commits inside are made with the git name and email your Mac uses for that repo, unless the
   sandbox already has its own (from its [template](templates.md)).
 - Commits on your Mac that no remote has won't be inside. `ogun` warns and goes on: push first

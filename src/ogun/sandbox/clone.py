@@ -4,12 +4,11 @@ workspace all the same, so og makes an empty one for each sandbox, in its own st
 
 import os
 import re
-import subprocess
 import tempfile
 from pathlib import Path
 from typing import NamedTuple
 
-from ogun.core import log, paths, records, sbx, workspaces
+from ogun.core import log, paths, records, remotes, sbx, workspaces
 from ogun.sandbox import init
 
 SCRIPT = "clone-repo.sh"
@@ -35,28 +34,9 @@ def _reachable(url: str) -> bool:
     return bool(re.match(r"[^/:-][^/:]*:(?!:)", url))
 
 
-def _bare(url: str) -> str:
-    """The address without the user or token an http one may hold: the sandbox would read it."""
-    return re.sub(r"^(https?://)[^/@]*@", r"\1", url, flags=re.I)
-
-
-def _github_alias(url: str) -> str:
-    """An ssh address whose host is a name for GitHub in the Mac's ssh config (one per account,
-    say) as GitHub's own, since the name means nothing inside. Another server's stays as git
-    has it: what its template sets up goes by that."""
-    m = re.fullmatch(r"ssh://(?:[^/@]+@)?([^/:]+)(?::\d+)?/(.+)", url) or re.fullmatch(r"(?:[^/@:]+@)?([^/:@]+):(?!//)(.+)", url)
-    if not m or m[1].lower() == "github.com":
-        return url
-    try:
-        p = subprocess.run(["ssh", "-G", "--", m[1]], capture_output=True, text=True)
-    except OSError:
-        return url
-    host = next((x.split()[-1].lower() for x in p.stdout.splitlines() if x.startswith("hostname ")), "")
-    return f"git@github.com:{m[2].lstrip('/')}" if host in ("github.com", "ssh.github.com") else url
-
-
-def _given(url: str) -> str:
-    return _github_alias(_bare(url))
+def _mac_folder(url: str) -> bool:
+    """A push address that is a folder on the Mac. A word such as no-push isn't one."""
+    return not _reachable(url) and ("/" in url or url.startswith(("~", ".")))
 
 
 def _lines(d: str, *args: str) -> list[str]:
@@ -68,15 +48,17 @@ def source(d: str) -> Source | None:
     """What a sandbox for d clones: origin, else its first remote on a server; None with none.
     git gives each address as it uses it, a shorthand in the Mac's own config written out."""
     top = "".join(_lines(d, "rev-parse", "--show-toplevel"))
-    urls = {r: [_given(u) for u in _lines(d, "remote", "get-url", "--all", r) if _reachable(u)] for r in _lines(d, "remote")}
-    urls = {r: us for r, us in urls.items() if us}
+    said = {r: [remotes.given(u) for u in _lines(d, "remote", "get-url", "--all", r)] for r in _lines(d, "remote")}
+    urls = {r: on for r, us in said.items() if (on := [u for u in us if _reachable(u)])}
     if not top or not urls:
         return None
     main = "origin" if "origin" in urls else next(iter(urls))
     more = [("url", r, u) for r, us in urls.items() for u in (us[1:] if r == main else us)]
-    for r, us in urls.items():
-        push = [_given(u) for u in _lines(d, "remote", "get-url", "--push", "--all", r)]
-        more += [("pushurl", r, u) for u in push if push != us]
+    for r in urls:
+        push = [remotes.given(u) for u in _lines(d, "remote", "get-url", "--push", "--all", r)]
+        if push != said[r]:
+            # one that pushes only to folders keeps them: with none, git would push to its server
+            more += [("pushurl", r, u) for u in [x for x in push if not _mac_folder(x)] or push]
     at = os.path.join(SANDBOX_HOME, os.path.basename(paths.projects().rstrip("/")), os.path.basename(top))
     who = ("".join(_lines(d, "config", "--get", f"user.{k}")) for k in ("name", "email"))
     return Source(main, urls[main][0], at, more, *who)
