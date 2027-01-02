@@ -119,7 +119,7 @@ entry in og's registry (`registry.json` in its [config folder](config.md)), as `
 | checks | the SHA-256 against the lock; no archive entry that's absolute or climbs out with `..`; `appa` a regular file, not a link; `appa --version` runs |
 | install | `/usr/local/bin/appa`. An `appa` already at the pinned version, from a template's image, is kept |
 | token | the sandbox's GitHub token is set before the install, not after it as without OpenAPPA: the policy asks GitHub whether the origin is private |
-| activation | [`activate.sh`](../sandbox-scripts/appa/activate.sh), inside the sandbox: below. og sends it in with `ensure.sh` and `policy.py`, unpacked into a fresh folder for the run and removed after, so it needs nothing of og's mounted in the sandbox. Once the marker is written it runs og's provision command again (`provision`), and whatever that leaves, it makes `~/.claude/skills` and `settings.json` if they're missing |
+| activation | [`activate.sh`](../sandbox-scripts/appa/activate.sh), inside the sandbox: below. og sends it in with `ensure.sh`, `policy.py` and `skills.sh`, unpacked into a fresh folder for the run and removed after, so it needs nothing of og's mounted in the sandbox. Once the marker is written it runs og's provision command again (`provision`), and whatever that leaves, it makes `~/.claude/skills` and `settings.json` if they're missing |
 | record | `"appa": {"version": …}` in the sandbox's record |
 
 **Activation** turns it on:
@@ -128,7 +128,9 @@ entry in og's registry (`registry.json` in its [config folder](config.md)), as `
    command can read the marker to leave `~/.claude/skills` a real folder, so OpenAPPA can
    keep its own skill there. With no provision
    command, or one that sets up no Claude Code config, the folder is made empty; a link there is
-   refused.
+   refused. Where sbx mounts its skills store there read-only,
+   [`skills.sh`](../sandbox-scripts/appa/skills.sh) puts a folder of the sandbox's own over it:
+   a link to each skill in the store, which stays read-only, and OpenAPPA's beside them.
 2. **OpenAPPA's Claude Code plugin,** at the pinned version, with reporting to OpenAPPA off:
    `appa plugin install claude-code --no-agent-yell --revision <version>`.
 3. **Its hooks, saved** to `~/.local/share/appa/ogun-hooks.json`. Every attach's provision
@@ -148,12 +150,14 @@ entry in og's registry (`registry.json` in its [config folder](config.md)), as `
 
 - **The hooks** go back into `settings.json`: each saved entry missing from its event is added, and what the
   provision command wrote stays. A `settings.json` that can't be read, or no saved hooks, is no session.
+- **The skills folder** is covered again where sbx mounts it read-only, since a stop undoes that.
+  If it can't be, the session still starts, without OpenAPPA's own skill.
 - **The runtime** must answer. A sandbox stops soon after its last session ends, and a stop
   ends every process in it, the runtime too, so most attaches start it again. That is
   expected, and nothing runs before it answers. The GitHub rules get the sandbox's token placeholder, and the proxy swaps in the real
   token.
 
-If either can't be had, **no session starts**, and the error says to run `ogun <name> --sync`
+If the hooks or the runtime can't be had, **no session starts**, and the error says to run `ogun <name> --sync`
 and attach again. A sandbox with OpenAPPA
 installed but not on (no marker) has activation run on its next attach first, with its workspace and
 today's read-only related repos, and starts no session if that fails. OpenAPPA also fails

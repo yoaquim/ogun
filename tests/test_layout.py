@@ -33,7 +33,7 @@ def test_the_in_sandbox_scripts_live_together_outside_the_package():
 
 
 OWN = ("sandbox-ssh.sh", "sandbox-docker.sh", "unsafe-probe.sh", "env/drop.sh", "env/export.sh", "env/expose.sh",
-       "env/unexport.sh", "appa/install.sh", "appa/activate.sh", "appa/ensure.sh", "appa/policy.py")
+       "env/unexport.sh", "appa/install.sh", "appa/activate.sh", "appa/ensure.sh", "appa/policy.py", "appa/skills.sh")
 
 
 def test_ogs_own_files_live_in_ogs_tree():

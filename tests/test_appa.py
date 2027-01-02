@@ -182,7 +182,7 @@ def test_an_appa_script_goes_in_as_a_bundle_on_stdin_never_from_a_host_mount(fak
     c = fakes.sbx.calls[-1]
     assert c[:4] == ["exec", "-i", "box", "bash"] and c[-1] == "ensure.sh" and "OG_PROVISION_CMD=" in c[5]
     got = bundle_files(fakes.sbx.stdin[-1])
-    assert sorted(got) == ["activate.sh", "ensure.sh", "policy.py"]
+    assert sorted(got) == ["activate.sh", "ensure.sh", "policy.py", "skills.sh"]
     for name, (body, mode) in got.items():
         assert body == (paths.SCRIPTS / "appa" / name).read_bytes() and (not name.endswith(".sh") or mode & 0o100)
 

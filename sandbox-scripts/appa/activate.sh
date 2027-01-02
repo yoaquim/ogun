@@ -4,7 +4,8 @@
 # turns OpenAPPA on for this sandbox:
 #   1. the marker (~/.config/ogun/appa) a provision command may read, then og's provision command again
 #      (OG_PROVISION_CMD), which may set up ~/.claude/skills its own way; whatever it
-#      leaves (or with none, OG_PROVISION_CMD empty), the folder is made here for OpenAPPA's skill;
+#      leaves (or with none, OG_PROVISION_CMD empty), the folder is made here for OpenAPPA's skill
+#      (skills.sh covers one sbx mounts read-only);
 #   2. OpenAPPA's Claude Code plugin, at the pinned version, without a question;
 #   3. its hooks, saved: every attach's provision may rewrite settings.json, and
 #      ensure.sh merges these back before each session;
@@ -24,6 +25,8 @@ mkdir -p "$(dirname "$marker")"; printf '%s\n' "$v" > "$marker"
 if [[ -n "$prov" ]]; then
     bash -lc "$prov" >/dev/null || fail "the provision command failed"
 fi
+# where sbx mounts its skills store there read-only, a folder OpenAPPA's skill can go in
+"$here/skills.sh" || fail "couldn't make ~/.claude/skills writable for OpenAPPA's skill"
 # whatever the provisioning left (none, or one that sets up no claude config): the folder
 # its skill goes in, and a settings file for its hooks; a link there is refused below
 [[ -e "$HOME/.claude/skills" || -L "$HOME/.claude/skills" ]] || mkdir -p "$HOME/.claude/skills"
