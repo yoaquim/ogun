@@ -53,7 +53,8 @@ in the sandbox. `og give` hands one over on purpose.
   GitHub only, so an ssh address on another server needs its template to handle that too.
 - Git LFS files come as pointers, since [the network rules](network.md) block their download.
   Allow it for that sandbox, then run `git lfs pull` in it.
-- A clone that fails stops with git's reason, and the new sandbox is removed.
+- A clone that fails stops with git's reason, and the new sandbox is removed. So is one you stop
+  with Ctrl-C before its repo is in.
 - sbx still needs a folder as the workspace, so `ogun` makes an empty one per sandbox in its state
   folder (`~/.local/state/ogun/workspaces/`). That is the path `sbx ls` shows. It goes with the
   sandbox, unless something was written in it: then it's kept, and said.

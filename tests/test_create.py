@@ -737,6 +737,18 @@ def test_one_that_cant_be_cloned_is_removed_with_its_record_and_its_empty_folder
     assert not has(calls, "provision.sh")
 
 
+@pytest.mark.parametrize("step", ["ogun.sandbox.clone.clone", "ogun.secrets.github.set_token", "ogun.net.baseline.baseline"])
+def test_one_interrupted_before_its_repo_is_in_is_removed_as_nothing_clones_it_later(recipes, stub, fakes, monkeypatch, step):
+    def stopped(*_a):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(step, stopped)
+    with pytest.raises(KeyboardInterrupt):
+        cloning(recipes, stub)
+    assert ["rm", "cl"] in [c[:2] for c in fakes.sbx.calls] and rec("cl") is None
+    assert list(workspaces.empties().iterdir()) == []
+
+
 def test_a_create_sbx_refuses_leaves_no_empty_folder(recipes, stub):
     assert not cloning(recipes, stub, create_fail=True)[0]
     assert list(workspaces.empties().iterdir()) == []

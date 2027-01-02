@@ -298,25 +298,19 @@ def finish(name: str, org: str, item: str, d: str, rel: list[str], given: list, 
     baseline, setup, OpenAPPA, remotes, push rules, grants, egress, token. With a repo to
     clone, what reaches it (the last four) and the clone come before the setup, whose
     provision command may need the checkout; one that can't be cloned is removed."""
-    from ogun import mcp
     from ogun.sandbox import base, session
-    from ogun.secrets import github, sshkeys
+    from ogun.secrets import github
     at = src.path if src else d
-    # the saved setting passed before; the sandbox proves the daemon applied it.
-    # One that still sees the agent is removed (its box with it) before
-    # anything runs in it.
-    if not sshkeys.agent_absent(name):
+    try:
+        begun = _begin(name, org, item, d, given, src)
+    except KeyboardInterrupt:
+        if src:   # nothing clones it later
+            log.err(f"og: stopped before the repo was cloned inside '{name}' — removing it")
+            fail_removed(name)
+        raise
+    if not begun:
         fail_removed(name)
         return False
-    mcp.refresh(name, d)
-    log.step("network baseline")
-    if not baseline.baseline():
-        log.warn(f"  {log.WARNING} could not apply baseline policy")
-    if src:
-        access(name, d, given)
-        if not (github.set_token(name, org, item) and clone.clone(name, src)):
-            fail_removed(name)
-            return False
     if not base.setup(name, d, at):
         if appa_on:   # its record doesn't name OpenAPPA yet: kept, its next attach would start plain claude
             log.err(f"og: '{name}' was to have OpenAPPA, and its setup failed before that (above) — removing it")
@@ -334,6 +328,25 @@ def finish(name: str, org: str, item: str, d: str, rel: list[str], given: list, 
         return False
     appa_remind(name, at)
     return True
+
+
+def _begin(name: str, org: str, item: str, d: str, given: list, src: clone.Source | None) -> bool:
+    """finish()'s steps up to the clone. False: the sandbox isn't to be kept."""
+    from ogun import mcp
+    from ogun.secrets import github, sshkeys
+    # the saved setting passed before; the sandbox proves the daemon applied it.
+    # One that still sees the agent is removed (its box with it) before
+    # anything runs in it.
+    if not sshkeys.agent_absent(name):
+        return False
+    mcp.refresh(name, d)
+    log.step("network baseline")
+    if not baseline.baseline():
+        log.warn(f"  {log.WARNING} could not apply baseline policy")
+    if not src:
+        return True
+    access(name, d, given)
+    return github.set_token(name, org, item) and clone.clone(name, src)
 
 
 def access(name: str, d: str, given: list) -> None:
