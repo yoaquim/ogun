@@ -3,7 +3,7 @@ sbx's default rules off, the ssh-agent guard, and each sandbox's pushes and egre
 
 import re
 
-from ogun.core import boxes, log, naming, sbx
+from ogun.core import boxes, log, naming, sbx, workspaces
 from ogun.net import baseline, egress, pushrules, ruletable
 
 POLICY_HELP = dict(
@@ -68,7 +68,7 @@ def sandboxes(listing: str) -> list[tuple[str, str]]:
     out = []
     for line in listing.splitlines()[1:]:
         f = line.split()
-        if f and naming.name_ok(f[0]) and (w := sbx.workspace(f[0], listing)):
+        if f and naming.name_ok(f[0]) and (w := workspaces.folder(f[0], listing)):
             out.append((f[0], w))
     return out
 

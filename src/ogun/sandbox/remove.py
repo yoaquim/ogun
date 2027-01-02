@@ -5,9 +5,9 @@ import re
 import subprocess
 import sys
 
-from ogun.core import boxes, log, naming, paths, records, sbx
+from ogun.core import boxes, log, naming, paths, records, sbx, workspaces
 from ogun.exchange import folders, journals
-from ogun.sandbox import homefiles, sandboxes
+from ogun.sandbox import sandboxes
 
 PROBE = paths.SCRIPTS / "unsafe-probe.sh"
 
@@ -77,10 +77,9 @@ def unsafe(name: str, listing: str, mode: str = "", timeout: float | None = None
     sandbox's own workspace, from sbx's listing: og may have mounted it from outside
     the places the check looks by default, and work there must never be missed. Where the
     listed path may be cut short, the check looks in each folder it could be."""
-    listed = sbx.workspace(name, listing)
-    if not listed:
+    ws = workspaces.folder(name, listing)
+    if not ws:
         return subprocess.CompletedProcess([], 0, f"sbx ls gives no workspace for {name}, so work there can't be checked\n", "")
-    ws = homefiles.workspace(listed, name) or listed
     return sbx.run("exec", name, "bash", "-lc", PROBE.read_text(), "_", "--root", ws,
                    *([mode] if mode else []), timeout=timeout, cap=65536, wait=f"checking {name} for unsaved work")
 

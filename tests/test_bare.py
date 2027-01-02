@@ -114,6 +114,17 @@ def test_a_default_name_whose_sandbox_is_another_folders_is_refused_before_any_t
     assert not [c for c in calls if c[:2] == ["secret", "set"]]
 
 
+def test_a_folder_with_a_space_in_its_name_attaches_to_its_own_sandbox(bare_og):
+    """sbx's list, read at its spaces, gives the path cut short: another folder's, it would seem."""
+    run, app, _, _ = bare_og
+    d = app.parent / "my app"
+    app.rename(d)
+    records.create("myapp", {"version": 1, "sandbox": "myapp", "workspace": str(d)})
+    records.record_token("myapp", "personal", "github-pat-personal-home")
+    code, out, _ = run(d, "--no-attach", listed=f"myapp  claude  running  {d}")
+    assert "belongs to" not in out and code == 0 and "'myapp' is ready" in out
+
+
 def test_named_on_purpose_it_attaches_from_anywhere(bare_og):
     run, app, _, home = bare_og
     records.record_token("app", "personal", "github-pat-personal-desk")   # as its create left it: that folder names no owner
