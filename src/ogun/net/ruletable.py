@@ -115,6 +115,12 @@ def rm_cmd(who: str, res: str) -> str:
     return log.cmd(f"og net {who} {shlex.quote(res)} --rm")
 
 
+def _name(pattern: str) -> str:
+    """A host or pattern as it is compared: lowercase, its scheme, a trailing slash and a port off."""
+    d = re.sub(r"^[a-z]+://", "", pattern.strip().lower()).removesuffix("/")
+    return re.sub(r":\d+$", "", d)
+
+
 def _covers(host: str, res: str) -> bool:
     h = host.lower()
     return fnmatch.fnmatchcase(h, res.lower()) or fnmatch.fnmatchcase(h, res.removesuffix(":443"))
@@ -161,7 +167,8 @@ def given_in_full(sb: str, hosts: list[str]) -> list[str] | None:
         return None
     theirs = [res for r in rules if r["via"] == "provisioned" and r["type"] == "network" and r["decision"] == "allow"
               and (not sb or r["scope"] == f"sandbox:{sb}") for res in r["res"]]
-    return [h for h in hosts if any(_covers(h, res) or _covers(res.removesuffix(":443"), h) for res in theirs)]
+    theirs = [_name(res) for res in theirs]
+    return [h for h in hosts if any(fnmatch.fnmatchcase(_name(h), res) or fnmatch.fnmatchcase(res, _name(h)) for res in theirs)]
 
 
 # ── og allow ──
@@ -172,8 +179,7 @@ def covers_github(pattern: str) -> bool:
     rule's resource: `*github.com`, `*.com`, `git*` and `**` all cover it. A
     whole-host github.com allow undoes the push limit (a POST to any repo's
     git-receive-pack), so no pattern may cover it."""
-    d = re.sub(r"^[a-z]+://", "", pattern.strip().lower()).removesuffix("/")
-    d = re.sub(r":\d+$", "", d)
+    d = _name(pattern)
     return any(fnmatch.fnmatchcase(h, d) for h in ("github.com", "www.github.com"))
 
 

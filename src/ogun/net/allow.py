@@ -98,7 +98,8 @@ def targets(cmd: str, who: str, sc: list[str], rest: list[str]) -> tuple[list[st
     # a push is per sandbox: with --all, the fix names one
     one, them = ("<name>", "one sandbox") if who == "--all" else (who, who)
     hs, repos = [], []
-    for a in rest:
+    # sbx takes several hosts in one argument, set apart by commas: each is checked as one typed apart
+    for a in (x for arg in rest for x in ([p for p in arg.split(",") if p] or [arg])):
         if a.lower() in _WHOLE_GITHUB:
             log.err(f"og {cmd}: not all of github.com — every sandbox reads it already; to let {them} push to a repo:",
                     fix=log.cmd(f"og allow {one} github.com/<owner>/<repo>"))

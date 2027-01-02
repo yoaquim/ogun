@@ -922,11 +922,20 @@ def test_read_only_on_a_host_sbx_gives_a_sandbox_with_its_kit_is_refused_and_not
     assert "may reach" not in out + err
 
 
-@pytest.mark.parametrize(("who", "pattern"), [("cub", "*.anthropic.com"), ("cub", "claude.*"), ("--all", "fern-kit.*"), ("cub", "CLAUDE.com:443")])
+@pytest.mark.parametrize(("who", "pattern"), [("cub", "*.anthropic.com"), ("cub", "claude.*"), ("--all", "fern-kit.*"), ("cub", "CLAUDE.com:443"),
+                                              ("cub", "*.Anthropic.com:443"), ("cub", "https://claude.com"), ("cub", "claude.com/"),
+                                              ("cub", "docs.example.com,claude.com")])
 def test_read_only_on_a_pattern_covering_a_kits_host_is_refused_too(og, cub, who, pattern):
     s = cub(rules=KIT)
     code, _, err = og("net", who, pattern, "--read-only")
-    assert code == 1 and acted(s) == [] and pattern in err and "reading only" in err
+    assert code == 1 and acted(s) == [] and pattern.rpartition(",")[2] in err and "reading only" in err
+
+
+def test_hosts_typed_with_commas_are_each_checked_as_one_typed_apart(og, cub):
+    s = cub()
+    assert og("allow", "cub", "a.example,github.com")[0] == 1 and acted(s) == []
+    assert og("allow", "cub", "a.example,b.example")[0] == 0
+    assert ["policy", "allow", "network", "--sandbox", "cub", "a.example,b.example"] in acted(s)
 
 
 def test_read_only_with_rules_og_cant_read_allows_nothing_the_kits_hosts_unknown(og, cub):
