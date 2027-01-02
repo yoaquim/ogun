@@ -70,6 +70,56 @@ def test_with_no_record_the_listed_path_is_used_and_certain_says_it_may_be_cut(h
     assert workspaces.certain("box", ws) and workspaces.certain("other", str(home / "proj copy"))
 
 
+# ── one whose repo is cloned inside: sbx lists only the empty folder og made for it ──
+
+def cloned(ws="/x/app", folder="box.a1", at="/home/agent/Projects/app") -> str:
+    """The record of a sandbox with its repo cloned inside; the empty folder sbx lists for it."""
+    empty = str(workspaces.empties() / folder)
+    records.create("box", {"version": 1, "sandbox": "box", "workspace": ws, "empty": empty,
+                           "clones": [{"folder": ws, "remote": "https://github.com/octocat/app.git", "path": at}]})
+    return empty
+
+
+@pytest.mark.parametrize("ws", ["/x/app", "/x/My App"])
+def test_a_cloned_ones_folder_is_the_macs_and_its_checkout_the_clone(home, ws):
+    at = cloned(ws)
+    assert workspaces.folder("box", listing(at)) == ws
+    assert workspaces.inside("box", listing(at)) == "/home/agent/Projects/app"
+    assert workspaces.certain("box", ws)
+
+
+def test_ogs_state_folder_may_have_a_space_in_its_path(home, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(home / "my state"))
+    at = cloned()
+    assert " " in at and workspaces.folder("box", listing(at + ", /w/other")) == "/x/app"
+
+
+def test_an_empty_folder_no_record_matches_names_no_repo(home):
+    """Another sandbox's, or a record lost: og's own folder is never taken for the repo's."""
+    at = cloned()
+    for other in (at + "b", at + " b"):
+        assert workspaces.folder("box", listing(other)) == "" == workspaces.inside("box", listing(other))
+    records.record_file("box").unlink()
+    assert workspaces.folder("box", listing(at)) == "" == workspaces.inside("box", listing(at))
+
+
+def test_a_record_of_a_clone_isnt_believed_of_a_sandbox_made_again_outside_og(home):
+    cloned("/x/app")
+    assert workspaces.folder("box", listing("/x/app")) == "/x/app" == workspaces.inside("box", listing("/x/app"))
+
+
+def test_a_mounted_ones_checkout_is_its_folder(home):
+    record("/x/My Project")
+    assert workspaces.inside("box", listing("/x/My Project")) == "/x/My Project"
+
+
+@pytest.mark.parametrize("clones", [None, [], "x", [{}], [{"path": 3}], [{"path": "relative"}]])
+def test_a_clone_whose_record_gives_no_path_has_no_known_checkout(home, clones):
+    at = cloned()
+    records.update("box", lambda _: {"clones": clones})
+    assert workspaces.inside("box", listing(at)) == ""
+
+
 def test_og_policy_sets_the_rules_of_the_whole_folder(home):
     record("/x/My Project")
     assert policy.sandboxes(listing("/x/My Project")) == [("box", "/x/My Project")]
