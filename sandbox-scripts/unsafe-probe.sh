@@ -150,10 +150,12 @@ holders() {
       if (++n <= 3) s = s (n > 1 ? ", " : "") name }
     END { print s (n > 3 ? " and " n - 3 " more" : "") }'
 }
-# one that isn't there was listed wrong (sbx's table, read at its spaces, cuts a path that has
-# one): the real one wouldn't be looked in
+# a path from sbx's table, read at its spaces, is cut at the first one: the real workspace may
+# be any folder here that goes on from it, also when a folder is at the cut path too
 for r in ${extra[@]+"${extra[@]}"}; do
-  [ -d "$r" ] || echo "its workspace $r isn't there to check for unsaved work"
+  there=""; [ -d "$r" ] && there=1
+  for w in "$r "*; do [ -d "$w" ] && { roots+=("$w"); there=1; }; done
+  [ -n "$there" ] || echo "its workspace $r isn't there to check for unsaved work"
 done
 # a workspace under a usual root is found twice: once is the report
 find "${roots[@]}" -maxdepth 6 -name .git -type d 2>/dev/null | sort -u | while IFS= read -r g; do

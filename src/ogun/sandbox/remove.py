@@ -76,7 +76,7 @@ def unsafe(name: str, listing: str, mode: str = "", timeout: float | None = None
     lines are the reasons to keep it, none when nothing would be lost. It is told the
     sandbox's own workspace, from sbx's listing: og may have mounted it from outside
     the places the check looks by default, and work there must never be missed. Where the
-    listed path may be cut short, the check says whether it's there."""
+    listed path may be cut short, the check looks in each folder it could be."""
     listed = sbx.workspace(name, listing)
     if not listed:
         return subprocess.CompletedProcess([], 0, f"sbx ls gives no workspace for {name}, so work there can't be checked\n", "")

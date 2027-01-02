@@ -182,7 +182,7 @@ def test_the_check_gets_the_whole_path_of_a_workspace_with_a_space(og, sb):
 
 def test_one_with_no_record_has_the_listed_path_checked_for_inside(sb, tmp_path):
     """A folder beside it that the path could be cut from leaves it open which is meant. The
-    check settles that: the listed one is in the sandbox, or is a reason to keep it."""
+    check settles that, by what is in the sandbox."""
     _, set_ = sb
     s = set_()
     (tmp_path / "proj copy").mkdir()
@@ -641,9 +641,25 @@ def test_an_open_terminal_is_found_with_no_disk_to_write_to(probe, stand_in):
 
 @pytest.mark.parametrize("mode", [(), ("--idle-ok",), ("--stopped",)])
 def test_a_workspace_that_isnt_there_to_check_keeps_it(probe, tmp_path, mode):
-    """sbx's listing gives a path cut at a space, say: work in the real one would be missed."""
+    """Listed wrong, say: work in the real one would be missed."""
     run, *_ = probe
     assert f"its workspace {tmp_path}/My isn't there" in run("--root", str(tmp_path / "My"), *mode)
+
+
+@pytest.mark.parametrize("mode", [(), ("--idle-ok",), ("--stopped",)])
+@pytest.mark.parametrize("beside", [True, False])
+def test_a_path_cut_at_a_space_has_each_folder_it_could_be_looked_in(probe, tmp_path, mode, beside):
+    """A sandbox og has no record of: only the cut path is known, and a folder there may be
+    another one. A clean workspace is no reason to keep it, unsaved work in it is."""
+    run, *_ = probe
+    ws = tmp_path / "My Project"
+    subprocess.run(["git", "init", "-q", str(ws)], check=True)
+    if beside:
+        (tmp_path / "My").mkdir()
+    cut = ("--root", str(tmp_path / "My"), *mode)
+    assert str(tmp_path / "My") not in run(*cut)
+    (ws / "left").write_text("x\n")
+    assert f"{ws}: 1 uncommitted/untracked file(s)" in run(*cut)
 
 
 def test_stopped_asks_only_git(probe):
