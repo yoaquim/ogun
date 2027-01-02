@@ -28,9 +28,10 @@ class Source(NamedTuple):
 
 
 def _reachable(url: str) -> bool:
-    """An address on a server: scheme://… or host:path. A folder on the Mac isn't in the sandbox."""
-    if re.match(r"[A-Za-z][A-Za-z0-9+.-]*://", url):
-        return not url.lower().startswith("file:")
+    """An address on a server git reaches by itself: scheme://… or host:path. A folder on the Mac
+    isn't in the sandbox, nor is the helper any other scheme needs."""
+    if scheme := re.match(r"([A-Za-z][A-Za-z0-9+.-]*)://", url):
+        return scheme[1].lower() in ("https", "http", "ssh", "git")
     return bool(re.match(r"[^/:-][^/:]*:(?!:)", url))
 
 
@@ -44,11 +45,18 @@ def _lines(d: str, *args: str) -> list[str]:
     return p.stdout.splitlines() if p.returncode == 0 else []
 
 
+def _remotes(d: str) -> dict[str, list[str]]:
+    """Each remote's addresses as a sandbox is given them, without those sbx adds: for a sandbox
+    with its own clone of this folder, a git daemon on the Mac that runs while it does."""
+    said = {r: [remotes.given(u) for u in _lines(d, "remote", "get-url", "--all", r)] for r in _lines(d, "remote")}
+    return {r: us for r, us in said.items() if not (r.startswith("sandbox-") and us and all(u.startswith("git://") for u in us))}
+
+
 def source(d: str) -> Source | None:
     """What a sandbox for d clones: origin, else its first remote on a server; None with none.
     git gives each address as it uses it, a shorthand in the Mac's own config written out."""
     top = "".join(_lines(d, "rev-parse", "--show-toplevel"))
-    said = {r: [remotes.given(u) for u in _lines(d, "remote", "get-url", "--all", r)] for r in _lines(d, "remote")}
+    said = _remotes(d)
     urls = {r: on for r, us in said.items() if (on := [u for u in us if _reachable(u)])}
     if not top or not urls:
         return None
@@ -66,14 +74,15 @@ def source(d: str) -> Source | None:
 
 def warn_mounted(d: str) -> None:
     """A repo with a remote, none of them one to clone from: said, as its folder is mounted after all."""
-    if _lines(d, "remote"):
+    if _remotes(d):
         log.warn(f"  {log.WARNING} og can't clone this repo's remote inside, so its folder is mounted: files git ignores, "
                  "like a .env, can be read in the sandbox", err=True)
 
 
 def warn_unpushed(d: str) -> None:
     """Commits on the Mac that no remote has, as last fetched or pushed: a clone won't have them."""
-    n = int("".join(_lines(d, "rev-list", "--count", "HEAD", "--branches", "--not", "--remotes")) or 0)
+    on = [f"--remotes={r}" for r in _remotes(d)]
+    n = int("".join(_lines(d, "rev-list", "--count", "HEAD", "--branches", "--not", *on)) or 0)
     if n:
         it = "it" if n == 1 else "them"
         log.warn(f"  {log.WARNING} {n} commit{' here is' if n == 1 else 's here are'} on no remote, so the sandbox's clone "

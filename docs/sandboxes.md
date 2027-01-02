@@ -48,8 +48,9 @@ in the sandbox. `og give` hands one over on purpose.
 - Commits on your Mac that no remote has won't be inside. `ogun` warns and goes on: push first
   to have them there.
 - GitHub is cloned over HTTPS with the sandbox's token. Any other server needs what the sandbox
-  has by then: a [secret grant](secrets.md) and a git helper its [template](templates.md) sets,
-  and its domain in the [repo's own egress](network.md#a-repos-own-egress). `ogun` sets ssh up for
+  has by then: a [secret grant](secrets.md) for it and a git helper its [template](templates.md)
+  sets. One that needs no secret goes in the [repo's own egress](network.md#a-repos-own-egress)
+  with `"write": true`, as a clone over HTTPS sends a `POST`. `ogun` sets ssh up for
   GitHub only, so an ssh address on another server needs its template to handle that too.
 - Git LFS files come as pointers, since [the network rules](network.md) block their download.
   Allow it for that sandbox, then run `git lfs pull` in it.

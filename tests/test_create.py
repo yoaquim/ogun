@@ -821,7 +821,7 @@ def test_one_interrupted_in_its_setup_with_its_repo_in_and_no_openappa_asked_for
     assert ["rm", "cl"] not in [c[:2] for c in fakes.sbx.calls] and rec("cl")
 
 
-@pytest.mark.parametrize("url", ["codecommit::us-east-1://app", "/srv/app.git"])
+@pytest.mark.parametrize("url", ["codecommit::us-east-1://app", "codecommit://app", "/srv/app.git"])
 def test_a_repo_whose_remote_cant_be_cloned_inside_is_mounted_and_that_is_said(recipes, stub, capfd, url):
     ok, _, calls = cloning(recipes, stub, url=url)
     said = "".join(capfd.readouterr())

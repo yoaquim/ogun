@@ -141,6 +141,30 @@ def test_a_remote_that_pushes_only_to_a_folder_on_the_mac_never_pushes_to_its_se
     assert clone.source(str(d)).more == [("pushurl", "origin", "/Volumes/backup/app.git")]
 
 
+@pytest.mark.parametrize("url", ["http://git.example.com/me/app", "HTTPS://git.example.com/me/app", "git://git.example.com/me/app"])
+def test_every_address_git_reaches_a_server_with_itself_is_cloned(repo, url):
+    assert clone.source(str(repo(origin=url))).url == url
+
+
+SBXS = "git://127.0.0.1:49200/app"   # what sbx adds to the Mac's checkout for a sandbox with its own clone of it
+
+
+def test_the_remote_sbx_adds_for_another_sandbox_is_neither_cloned_nor_handed_on(repo, capfd):
+    d = repo(**{"sandbox-box": SBXS})
+    assert clone.source(str(d)) is None
+    clone.warn_mounted(str(d))
+    assert "".join(capfd.readouterr()) == ""
+    repo(origin=HTTPS, **{"sandbox-app": "https://github.com/acme/app.git"})
+    assert clone.source(str(d)).more == [("url", "sandbox-app", "https://github.com/acme/app.git")]   # only named like one
+
+
+def test_commits_only_another_sandbox_has_are_warned_of_too(repo, capfd):
+    d = repo(origin=HTTPS, **{"sandbox-box": SBXS})
+    git(d, "update-ref", "refs/remotes/sandbox-box/main", "HEAD")
+    clone.warn_unpushed(str(d))
+    assert "1 commit here is on no remote" in "".join(capfd.readouterr())
+
+
 # ── commits no remote has ──
 
 def test_commits_on_no_remote_are_warned_of_and_pushed_ones_arent(repo, capfd):
