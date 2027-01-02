@@ -136,11 +136,11 @@ def rule_notes(kind: str, sb: str, hosts: list[str]) -> bool:
     if rules is None:
         log.warn(f"  {log.WARNING} couldn't read sbx's rules, so whether another rule undercuts {', '.join(hosts)} wasn't checked", err=True)
         return False
-    rows = [(r["scope"], res) for r in rules
+    rows = [(r["scope"], res, r["via"] == "provisioned") for r in rules
             if (r["decision"] == "deny" if kind == "blocked" else r["type"] == "network" and r["decision"] == "allow")
             for res in r["res"]]
     for h in hosts:
-        for scope, res in rows:
+        for scope, res, sbxs in rows:
             if kind == "blocked":
                 if not (scope == "all" or (sb and scope == f"sandbox:{sb}")):
                     continue
@@ -149,26 +149,15 @@ def rule_notes(kind: str, sb: str, hosts: list[str]) -> bool:
             if not _covers(h, res):
                 continue
             rm = rm_cmd("--all" if scope == "all" else sb, res)
-            if kind == "blocked":
+            if sbxs and kind == "full":
+                # the rule that came with the sandbox's kit: sbx's own, so no removal is named
+                log.warn(f"  {log.WARNING} {h} is one sbx itself gives {sb} in full, so reading only has no effect", err=True)
+            elif kind == "blocked":
                 log.warn(f"  {log.WARNING} {h} is also blocked, and a block wins over an allow — to unblock it:", err=True, fix=rm)
             else:
                 log.warn(f"  {log.WARNING} {h} is also allowed for everything{f' for {sb}' if sb else ''}, so reading only has no effect — to leave only reading:",
                          err=True, fix=f"{rm}, then {log.cmd(f'og net {sb or "--all"} {shlex.quote(h)} --read-only')}")
     return True
-
-
-def given_in_full(sb: str, hosts: list[str]) -> list[str] | None:
-    """Of hosts, those sbx itself gives the sandbox in full (every sandbox's, with
-    no sb): the rule provisioned with its kit, the agent's own hosts. A pattern
-    covering one counts, as does one a kit's pattern covers. None when the rules
-    couldn't be read: unknown, never none of them."""
-    rules = read_rules()
-    if rules is None:
-        return None
-    theirs = [res for r in rules if r["via"] == "provisioned" and r["type"] == "network" and r["decision"] == "allow"
-              and (not sb or r["scope"] == f"sandbox:{sb}") for res in r["res"]]
-    theirs = [_name(res) for res in theirs]
-    return [h for h in hosts if any(fnmatch.fnmatchcase(_name(h), res) or fnmatch.fnmatchcase(res, _name(h)) for res in theirs)]
 
 
 # ── og allow ──

@@ -532,32 +532,6 @@ def rm_id(id_) -> list[str]:
     return ["policy", "rm", "network", "--id", id_, "--sandbox", "box", "--force"]
 
 
-BOX_KIT = f"{LS_HEAD}\nkit  provisioned  sandbox:box  -  p0  kit:box  id0  network  -  -  allow  tcp  api.claude.com:443\n"
-
-
-@pytest.mark.parametrize("host", ["api.claude.com", "*.claude.com"])
-def test_a_reading_only_grant_on_a_host_the_sandboxs_kit_gives_is_not_set_or_recorded_and_says_why(web, capfd, host):
-    ok, calls = sync(web, [{"hosts": [host, "docs.example.com"]}], rules=BOX_KIT)
-    assert not ok and not allowed(calls, host, "--method", "GET,HEAD")
-    assert allowed(calls, "docs.example.com", "--method", "GET,HEAD") and recorded(web, "docs.example.com", False)
-    assert not [e for e in egress_rec(web) if e["host"] == host]
-    err = capfd.readouterr().err
-    assert host in err and "reading only" in err and "docs.example.com" not in err
-
-
-def test_a_write_grant_on_a_kits_host_is_allowed_as_any_other(web):
-    ok, calls = sync(web, [{"hosts": ["api.claude.com"], "write": True}], rules=BOX_KIT, approved="personal/web\tapi.claude.com\n")
-    assert ok and allowed(calls, "api.claude.com")
-
-
-def test_reading_only_grants_wait_while_sbxs_rules_cant_be_read_a_write_grant_doesnt(web, capfd):
-    ok, calls = sync(web, [{"hosts": ["docs.example.com"]}, {"hosts": ["up.example.com"], "write": True}],
-                     rules=UNREAD, approved="personal/web\tup.example.com\n")
-    assert not ok and allowed(calls, "up.example.com") and not allowed(calls, "docs.example.com", "--method", "GET,HEAD")
-    assert not [e for e in egress_rec(web) if e["host"] == "docs.example.com"]
-    assert "couldn't read sbx's rules" in capfd.readouterr().err
-
-
 def test_a_grant_without_write_is_allowed_for_that_sandbox_reading_only_and_recorded(web):
     ok, calls = sync(web, [{"hosts": ["api.example.com"], "for": "the API"}])
     assert ok and allowed(calls, "api.example.com", "--method", "GET,HEAD") and recorded(web, "api.example.com", False)
@@ -884,6 +858,8 @@ def test_an_allow_with_rules_og_cant_place_is_set_and_says_other_rules_werent_ch
     code, out, err = og("allow", "cub", "api.example.com")
     assert code == 0 and ["policy", "allow", "network", "--sandbox", "cub", "api.example.com"] in acted(s)
     assert "couldn't read sbx's rules" in out + err and "api.example.com" in err and "also blocked" not in out + err
+    # said once, though reading only has two things to check
+    assert (lambda r: (r[1] + r[2]).count("couldn't read sbx's rules"))(og("allow", "cub", "docs.example.com", "--read-only")) == 1
 
 
 def test_one_for_that_sandbox_names_it_another_sandboxs_block_says_nothing(og, cub):
@@ -908,27 +884,16 @@ def test_read_only_over_a_whole_host_allow_for_that_sandbox_says_it_has_no_effec
 KIT = f"""{H_}
 kit  provisioned  sandbox:cub  -  p0  kit:cub  id0  network  -  -  allow  tcp  api.anthropic.com:443
                                                                             claude.com:443
-kit  provisioned  sandbox:fern  -  p9  kit:fern  id9  network  -  -  allow  tcp  fern-kit.example:443
 """
 
 
-@pytest.mark.parametrize("who", ["cub", "--all"])
-def test_read_only_on_a_host_sbx_gives_a_sandbox_with_its_kit_is_refused_and_nothing_is_allowed(og, cub, who):
-    # an http rule on the host would refuse what the agent itself sends there
+def test_read_only_on_a_host_sbxs_kit_gives_the_sandbox_is_set_and_says_it_has_no_effect_naming_no_removal(og, cub):
+    # a live sbx lets everything through to such a host all the same; the kit's rule is sbx's, never one to remove
     s = cub(rules=KIT)
-    code, out, err = og("net", who, "docs.example.com", "claude.com", "--read-only")
-    assert code == 1 and acted(s) == []
-    assert "claude.com" in err and "reading only" in err and "docs.example.com" not in err
-    assert "may reach" not in out + err
-
-
-@pytest.mark.parametrize(("who", "pattern"), [("cub", "*.anthropic.com"), ("cub", "claude.*"), ("--all", "fern-kit.*"), ("cub", "CLAUDE.com:443"),
-                                              ("cub", "*.Anthropic.com:443"), ("cub", "https://claude.com"), ("cub", "claude.com/"),
-                                              ("cub", "docs.example.com,claude.com")])
-def test_read_only_on_a_pattern_covering_a_kits_host_is_refused_too(og, cub, who, pattern):
-    s = cub(rules=KIT)
-    code, _, err = og("net", who, pattern, "--read-only")
-    assert code == 1 and acted(s) == [] and pattern.rpartition(",")[2] in err and "reading only" in err
+    code, out, err = og("net", "cub", "claude.com", "--read-only")
+    assert code == 0 and ["policy", "allow", "network", "--sandbox", "cub", "claude.com", "--method", "GET,HEAD"] in acted(s)
+    assert "claude.com is one sbx itself gives cub in full, so reading only has no effect" in out + err
+    assert "--rm" not in out + err
 
 
 def test_hosts_typed_with_commas_are_each_checked_as_one_typed_apart(og, cub):
@@ -936,27 +901,6 @@ def test_hosts_typed_with_commas_are_each_checked_as_one_typed_apart(og, cub):
     assert og("allow", "cub", "a.example,github.com")[0] == 1 and acted(s) == []
     assert og("allow", "cub", "a.example,b.example")[0] == 0
     assert ["policy", "allow", "network", "--sandbox", "cub", "a.example,b.example"] in acted(s)
-
-
-def test_read_only_with_rules_og_cant_read_allows_nothing_the_kits_hosts_unknown(og, cub):
-    s = cub(rules=UNREAD)
-    code, out, err = og("net", "cub", "docs.example.com", "--read-only")
-    assert code == 1 and acted(s) == [] and "may reach" not in out + err
-    assert (out + err).count("couldn't read sbx's rules") == 1 and "docs.example.com" in err
-
-
-def test_read_only_on_a_host_only_another_sandboxs_kit_gives_is_allowed(og, cub):
-    s = cub(rules=KIT)
-    code, _, err = og("net", "cub", "fern-kit.example", "--read-only")
-    assert code == 0 and ["policy", "allow", "network", "--sandbox", "cub", "fern-kit.example", "--method", "GET,HEAD"] in acted(s)
-    assert "kit" not in err
-
-
-def test_a_kits_host_is_still_allowed_in_full_or_blocked(og, cub):
-    s = cub(rules=KIT)
-    assert og("net", "cub", "claude.com")[0] == 0 and og("net", "cub", "claude.com", "--deny")[0] == 0
-    assert ["policy", "allow", "network", "--sandbox", "cub", "claude.com"] in acted(s)
-    assert ["policy", "deny", "network", "--sandbox", "cub", "claude.com"] in acted(s)
 
 
 def test_not_for_another_sandboxs_a_global_one_or_its_own_read_only_rule(og, cub):

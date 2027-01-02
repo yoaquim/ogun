@@ -137,23 +137,10 @@ def remove_gone(sb: str, cmd: str, gone: list[str], want: dict, keep: set[str]) 
 
 def allow_new(sb: str, new: list[str], want: dict, say: bool) -> list[str]:
     """Each new host allowed for this sandbox, reading only unless its grant writes;
-    the ones that weren't (each said): sbx refused it, or it is reading only on a host sbx's
-    kit gives the sandbox in full, or sbx's rules couldn't be read to tell."""
+    the ones sbx refused (each said with its og allow)."""
     refused = []
-    # reading only on a host the agent itself posts to would cut the agent off (allow.hosts)
-    reading = [h for h in new if not want[h]["write"]]
-    kit = ruletable.given_in_full(sb, reading) if reading else []
-    if kit is None:
-        log.warn(f"  {log.WARNING} couldn't read sbx's rules, so {', '.join(reading)} (reading only, as {sb}'s registry entry lists) "
-                 "wasn't allowed: one the agent itself sends to would cut it off — try again:", err=True, fix=log.cmd("og policy"))
-        refused, new = list(reading), [h for h in new if h not in reading]
     for h in new:
         g = want[h]
-        if h in (kit or []):
-            log.warn(f"  {log.WARNING} {h}: sbx gives {sb} that in full for its agent, which sends to it, so reading only "
-                     "wasn't set — take it out of its registry entry", err=True)
-            refused.append(h)
-            continue
         how = [] if g["write"] else ["--method", "GET,HEAD"]
         if sbx.run("policy", "allow", "network", "--sandbox", sb, h, *how).returncode:
             log.warn(f"  {log.WARNING} couldn't allow {h} for {sb} — by hand:", err=True,
