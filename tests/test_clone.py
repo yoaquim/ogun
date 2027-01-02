@@ -146,6 +146,23 @@ def test_every_address_git_reaches_a_server_with_itself_is_cloned(repo, url):
     assert clone.source(str(repo(origin=url))).url == url
 
 
+@pytest.mark.parametrize("url", ["http://localhost:3000/me/app.git", "ssh://git@127.0.0.1:2222/me/app.git", "git@localhost:me/app.git",
+                                 "http://[::1]:3000/me/app.git", "https://LOCALHOST/me/app.git"])
+def test_a_server_on_the_mac_itself_isnt_one_the_sandbox_reaches(repo, url):
+    d = repo(origin=url)
+    assert clone.source(str(d)) is None
+    repo(upstream=HTTPS)
+    git(d, "remote", "set-url", "--push", "upstream", HTTPS)
+    git(d, "remote", "set-url", "--push", "--add", "upstream", url)
+    s = clone.source(str(d))
+    assert s.remote == "upstream" and s.more == [("pushurl", "upstream", HTTPS)]
+
+
+@pytest.mark.parametrize("url", ["git@localhoster:me/app.git", "https://git.example.com/localhost/app"])
+def test_a_server_only_named_like_it_is_cloned(repo, url):
+    assert clone.source(str(repo(origin=url))).url == url
+
+
 SBXS = "git://127.0.0.1:49200/app"   # what sbx adds to the Mac's checkout for a sandbox with its own clone of it
 
 

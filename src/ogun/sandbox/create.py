@@ -217,6 +217,8 @@ def ready(name: str, d: str, item: str) -> bool:
         log.err("og: no profile and no token_name, so og can't name this Mac's GitHub token items; nothing was made. "
                 "Choose a profile (OG_PROFILE, or ~/.config/ogun/profile) or set token_name (docs/appendix/flags-and-env.md)")
         return False
+    if not item:
+        github.endings()        # token items og can't tell apart stop here, not with the sandbox made and no repo in it
     baseline.baseline_lists()   # a [baseline] og can't read stops here, not with the sandbox half set up
     guide.on()                  # and so does an agent_guide that's neither on nor off
     journals.invitation()       # and a journal.md og can't read
@@ -287,7 +289,11 @@ def _sbx_made(name: str, what: str, env: Path, empty: str) -> bool:
     """empty: the folder og made for it, if it has a repo to clone."""
     log.step(f"create sandbox '{name}' ({what})")
     try:
-        return env_create(name, env)
+        if env_create(name, env):
+            return True
+        if empty and clone.made_on(name, empty):
+            fail_removed(name)
+        return False
     except KeyboardInterrupt:
         if empty and clone.made_on(name, empty):
             remove_stopped(name, empty)

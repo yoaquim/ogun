@@ -42,7 +42,7 @@ in the sandbox. `og give` hands one over on purpose.
 
 - It clones `origin`, or the first remote on a server when there is no `origin`, at the remote's
   default branch. Your other remotes and push addresses are added, without any user or token an
-  address holds. An address that is a folder on your Mac is left out.
+  address holds. A folder or a server on your Mac is left out.
 - Commits inside are made with the git name and email your Mac uses for that repo, unless the
   sandbox already has its own (from its [template](templates.md)).
 - Commits on your Mac that no remote has won't be inside. `ogun` warns and goes on: push first
@@ -61,8 +61,8 @@ in the sandbox. `og give` hands one over on purpose.
   sandbox, unless something was written in it: then it's kept, and said.
 
 Related repos are still mounted read-only, git-ignored files included. So is the folder of a repo
-with no remote, or none `ogun` can clone from, which it warns of: a folder on your Mac, or an address
-that needs a git helper (`codecommit::…`). sbx makes its own clone of it, and the folder itself is
+with no remote, or none `ogun` can clone from, which it warns of: a folder on your Mac, a
+server on the Mac itself (`localhost`), or an address that needs a git helper (`codecommit::…`). sbx makes its own clone of it, and the folder itself is
 readable inside at `/run/sandbox/source`. A sandbox made before this keeps working as it was made.
 
 ### A folder that isn't a repo

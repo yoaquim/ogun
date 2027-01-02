@@ -785,6 +785,51 @@ def test_one_interrupted_while_sbx_makes_it_is_removed_only_if_it_is_this_create
     assert ("og rm cl" in "".join(capfd.readouterr())) is kept
 
 
+@pytest.mark.parametrize("made_it", [True, False])
+def test_one_sbx_makes_and_then_fails_on_is_removed(recipes, stub, fakes, monkeypatch, made_it):
+    from ogun.core import sbx
+    real, ws = sbx.run, []
+
+    def run(*args, **kw):
+        if args[:2] == ("env", "create"):
+            ws.append(str(args[2]).removesuffix(".sbxenv.yaml"))
+            return subprocess.CompletedProcess(args, 1, "", "error: policy step failed\n")
+        if args == ("ls",) and ws:
+            return subprocess.CompletedProcess(args, 0, "SANDBOX  AGENT  STATUS  WORKSPACE\n" + (f"cl  claude  running  {ws[0]}\n" if made_it else ""), "")
+        return real(*args, **kw)
+
+    monkeypatch.setattr(sbx, "run", run)
+    assert not cloning(recipes, stub)[0]
+    assert (["rm", "cl"] in [c[:2] for c in fakes.sbx.calls]) is made_it and list(workspaces.empties().iterdir()) == []
+
+
+def overlapping(recipes):
+    """Two profiles whose token endings og can't tell apart."""
+    with open(recipes / ".config/ogun/config.toml", "a") as f:
+        f.write("\n[profiles.home-work]\n")
+
+
+def test_token_endings_og_cant_tell_apart_stop_a_create_before_anything_is_made(recipes, stub, fakes):
+    from ogun.core import settings
+    use_profile(recipes, "home")
+    overlapping(recipes)
+    with pytest.raises(settings.Unreadable, match="overlap"):
+        cloning(recipes, stub)
+    assert not [c for c in fakes.sbx.calls if c[:2] == ["env", "create"]]
+
+
+def test_any_error_before_its_repo_is_in_removes_it_too(recipes, stub, fakes, monkeypatch):
+    from ogun.core import settings
+
+    def unreadable(*_a):
+        raise settings.Unreadable("changed meanwhile")
+
+    monkeypatch.setattr("ogun.secrets.github.set_token", unreadable)
+    with pytest.raises(settings.Unreadable):
+        cloning(recipes, stub)
+    assert ["rm", "cl"] in [c[:2] for c in fakes.sbx.calls] and rec("cl") is None
+
+
 def test_one_interrupted_before_its_record_is_written_is_removed(recipes, stub, fakes, monkeypatch):
     def stopped(*_a):
         raise KeyboardInterrupt
@@ -821,7 +866,7 @@ def test_one_interrupted_in_its_setup_with_its_repo_in_and_no_openappa_asked_for
     assert ["rm", "cl"] not in [c[:2] for c in fakes.sbx.calls] and rec("cl")
 
 
-@pytest.mark.parametrize("url", ["codecommit::us-east-1://app", "codecommit://app", "/srv/app.git"])
+@pytest.mark.parametrize("url", ["codecommit::us-east-1://app", "codecommit://app", "http://localhost:3000/octocat/app.git", "/srv/app.git"])
 def test_a_repo_whose_remote_cant_be_cloned_inside_is_mounted_and_that_is_said(recipes, stub, capfd, url):
     ok, _, calls = cloning(recipes, stub, url=url)
     said = "".join(capfd.readouterr())

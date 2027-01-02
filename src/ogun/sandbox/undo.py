@@ -22,11 +22,11 @@ def remove_stopped(name: str, ws: str) -> None:
 
 @contextmanager
 def gone_if_stopped(name: str, unready: bool, ws: str = "") -> Iterator[None]:
-    """Ctrl-C in here removes the sandbox when it is unready: nothing clones its repo later,
+    """Ctrl-C or an error in here removes the sandbox when it is unready: nothing clones its repo later,
     and until its record names OpenAPPA its next attach would start plain claude."""
     try:
         yield
-    except KeyboardInterrupt:
+    except BaseException:
         if unready:
             remove_stopped(name, ws)
         raise

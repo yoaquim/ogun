@@ -27,17 +27,23 @@ class Source(NamedTuple):
     email: str = ""
 
 
+# the Mac's own name for itself, which inside is the sandbox
+_LOOPBACK = re.compile(r"(?:[a-z][a-z0-9+.-]*://)?(?:[^/@]*@)?(?:localhost|127(?:\.\d+){3}|\[::1\])(?=[:/]|$)", re.I)
+
+
 def _reachable(url: str) -> bool:
     """An address on a server git reaches by itself: scheme://… or host:path. A folder on the Mac
-    isn't in the sandbox, nor is the helper any other scheme needs."""
+    isn't in the sandbox, nor a server there, nor the helper any other scheme needs."""
+    if _LOOPBACK.match(url):
+        return False
     if scheme := re.match(r"([A-Za-z][A-Za-z0-9+.-]*)://", url):
         return scheme[1].lower() in ("https", "http", "ssh", "git")
     return bool(re.match(r"[^/:-][^/:]*:(?!:)", url))
 
 
-def _mac_folder(url: str) -> bool:
-    """A push address that is a folder on the Mac. A word such as no-push isn't one."""
-    return not _reachable(url) and ("/" in url or url.startswith(("~", ".")))
+def _mac_only(url: str) -> bool:
+    """A push address that is a folder on the Mac, or a server there. A word such as no-push isn't one."""
+    return not _reachable(url) and ("/" in url or url.startswith(("~", ".")) or bool(_LOOPBACK.match(url)))
 
 
 def _lines(d: str, *args: str) -> list[str]:
@@ -65,8 +71,8 @@ def source(d: str) -> Source | None:
     for r in urls:
         push = [remotes.given(u) for u in _lines(d, "remote", "get-url", "--push", "--all", r)]
         if push != said[r]:
-            # one that pushes only to folders keeps them: with none, git would push to its server
-            more += [("pushurl", r, u) for u in [x for x in push if not _mac_folder(x)] or push]
+            # one that pushes only to the Mac keeps that: with none, git would push to its server
+            more += [("pushurl", r, u) for u in [x for x in push if not _mac_only(x)] or push]
     at = os.path.join(SANDBOX_HOME, os.path.basename(paths.projects().rstrip("/")), os.path.basename(top))
     who = ("".join(_lines(d, "config", "--get", f"user.{k}")) for k in ("name", "email"))
     return Source(main, urls[main][0], at, more, *who)
@@ -148,7 +154,7 @@ def discard(empty: str) -> None:
 
 
 def made_on(name: str, empty: str) -> bool:
-    """After a create was stopped: whether sbx made the sandbox all the same, by its empty
+    """After a create that stopped or failed: whether sbx made the sandbox all the same, by its empty
     folder, which no other has. If not, the folder goes; when sbx doesn't say, it stays."""
     listing = sbx.ls()
     if listing is None:
