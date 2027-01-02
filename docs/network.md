@@ -56,7 +56,8 @@ whole-host allow). sbx lists two types: a host is a `network` rule, a host limit
 method and path (a read-only allow, a push, the clone rule) an `http` rule; `ogun net` reads
 both. `--rm` removes each matching rule by its id (naming the sandbox, for one of its own), with no y/N (typing it is the
 decision), and nothing else: one repo's push is its two rules; `github.com` for one sandbox
-is only its whole-host rule, never the pushes, the clone rule or an LFS allow. When the rule
+is only its whole-host rule, never the pushes, the clone rule or an LFS allow. The rule sbx gives a sandbox with its kit
+(the agent's own hosts) is never removed, by `--rm` or when a repo's registry drops a host. When the rule
 also held other hosts (`ogun allow cub a.com b.com` makes one rule), those are set again as
 they were.
 
@@ -65,12 +66,9 @@ from the site, but it can't upload, post a form or call an API that writes. That
 answer when it only needs to read docs or fetch a file from a site that also accepts uploads.
 It isn't a seal: the address of a `GET` can itself carry a little data, and the site's owner
 sees every address asked for (the same leak as a stranger's S3 bucket, [below](#what-the-baseline-leaves-out)). So keep it for
-sites you'd trust with that. One kind of host is refused: those sbx gives the sandbox in full with
-its kit, the agent's own (Claude's API among them). The agent posts to them, and a reading-only rule
-there refuses what it sends, so `ogun net` allows nothing and says why (a pattern covering one is refused too, and so is
-any reading-only allow while sbx's rules can't be read, since og can't tell). A reading-only host in a repo's registry
-`egress` is held to the same: it isn't set, and the attach says so. If the same sandbox already has the whole site allowed, that rule
-still lets everything through; `ogun allow` says so, with its removal line.
+sites you'd trust with that. If the same sandbox already has the whole site allowed, that rule
+still lets everything through; `ogun allow` says so, with its removal line (none for a host sbx itself gives the
+sandbox with its kit, the agent's own: that rule is sbx's).
 
 Template recipes declare the extra domains their build downloads from, allowed for the
 build sandbox only, and the domains their sandboxes need at runtime, allowed for each such
