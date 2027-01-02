@@ -199,8 +199,7 @@ def plan(ws: str, sb: str = "") -> dict[str, File]:
         raise Refused(f"{_name(f)} is a link to nothing, or to somewhere og may not look")
     if not f.is_dir():
         raise Refused(f"{_name(f)} isn't a folder")
-    ws = workspaces.whole(sb, ws) if sb else ws
-    if not os.path.isdir(ws):   # all/ alone would put everyone's file over the repo's own
+    if not os.path.isdir(ws) or (sb and not workspaces.certain(sb, ws)):   # all/ alone would put everyone's file over the repo's own
         raise Refused("og can't tell which repo this sandbox is for, so not which files it gets")
     root = os.path.realpath(f)
     own = _own(f, ws)

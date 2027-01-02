@@ -139,7 +139,7 @@ def test_a_repo_with_a_space_in_its_path_never_gets_everyones_file_over_its_own(
 
 
 @pytest.mark.parametrize("beside", [True, False], ids=["with a folder at the cut path", "with none"])
-def test_a_workspace_cut_at_a_space_is_the_one_in_the_sandboxs_record(box, home, put, cub, beside):
+def test_a_path_that_may_be_cut_is_refused_and_the_whole_one_gets_its_own_repos_files(box, home, put, cub, beside, capfd):
     d = home / "Projects/acme/cub extra"
     d.mkdir()
     if not beside:
@@ -147,8 +147,8 @@ def test_a_workspace_cut_at_a_space_is_the_one_in_the_sandboxs_record(box, home,
     put("repos/acme/cub/.npmrc", "cub\n")
     put("repos/acme/cub extra/.npmrc", "extra\n")
     records.create("box", {"version": 1, "sandbox": "box", "workspace": str(d)})
-    assert homefiles.copy("box", cub)
-    assert texts(box) == {".npmrc": "extra\n"}
+    refused(box, cub, capfd, "which repo")
+    assert homefiles.copy("box", str(d)) and texts(box) == {".npmrc": "extra\n"}
 
 
 def test_with_no_record_a_workspace_that_may_be_cut_at_a_space_is_refused(box, home, put, cub, capfd):

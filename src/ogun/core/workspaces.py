@@ -3,21 +3,31 @@ first one; og's record of the sandbox has it whole, so every command asks here."
 
 import glob
 import os
+import re
 
 from ogun.core import records, sbx
 
 
-def whole(name: str, listed: str) -> str:
-    """listed, as sbx's list gave it for sandbox name, whole; "" when og can't tell. Its
-    record settles it. With none, a folder listed could be cut from leaves it open."""
-    rec = (records.read_record(name) or {}).get("workspace")
-    if isinstance(rec, str) and (rec == listed or (listed and rec.startswith(listed + " "))):
-        return rec
-    return "" if any(os.path.isdir(d) for d in glob.glob(glob.escape(listed) + " *")) else listed
+def _recorded(name: str) -> str:
+    ws = (records.read_record(name) or {}).get("workspace")
+    return ws if isinstance(ws, str) else ""
+
+
+def _shown(ws: str, name: str, listing: str) -> bool:
+    """Whether the sandbox's row has all of ws, up to a comma, a gap or the row's end."""
+    row = next((x for x in listing.splitlines() if x.split()[:1] == [name]), "")
+    return bool(re.search(r"\s" + re.escape(ws) + r"(?=,|\s{2,}|\s*$)", row))
 
 
 def folder(name: str, listing: str) -> str:
-    """The sandbox's folder by sbx's list: whole where og can tell, else as listed; "" when
-    the list has none for it."""
-    listed = sbx.workspace(name, listing)
-    return listed and (whole(name, listed) or listed)
+    """The sandbox's folder by sbx's list, "" when the list has none for it. One with a space
+    comes whole from its record, when the list shows that path: a record may be left from an
+    earlier sandbox of the name, for another folder. Else the path as listed, maybe cut."""
+    listed, ws = sbx.workspace(name, listing), _recorded(name)
+    return ws if listed and ws.startswith(listed + " ") and _shown(ws, name, listing) else listed
+
+
+def certain(name: str, ws: str) -> bool:
+    """Whether ws, from folder(), is surely whole: its record says the same, or no folder is
+    there that it could be cut from."""
+    return ws == _recorded(name) or not any(os.path.isdir(d) for d in glob.glob(glob.escape(ws) + " *"))

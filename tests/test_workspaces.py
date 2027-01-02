@@ -30,19 +30,32 @@ def test_a_record_that_doesnt_fit_the_list_is_not_believed(home, recorded):
     assert workspaces.folder("box", listing("/x/My")) == "/x/My"
 
 
+@pytest.mark.parametrize("now", ["/x/My", "/x/My Other", "/x/My Projects"])
+def test_a_record_left_by_an_earlier_sandbox_of_the_name_is_not_believed(home, now):
+    """Removed with plain sbx and made again for another folder: that one's rules, not the old one's."""
+    record("/x/My Project")
+    assert workspaces.folder("box", listing(now)) == "/x/My"
+
+
+@pytest.mark.parametrize("after", [", /w/other", "  8080/tcp", " "])
+def test_what_follows_the_path_in_its_row_doesnt_hide_it(home, after):
+    record("/x/My Project")
+    assert workspaces.folder("box", listing("/x/My Project" + after)) == "/x/My Project"
+
+
 def test_one_sbx_doesnt_list_or_lists_with_no_folder_has_none(home):
     record("/x/My Project")
     assert workspaces.folder("gone", listing("/x/My Project")) == "" and workspaces.folder("box", "box  claude  running  -\n") == ""
 
 
-def test_with_no_record_the_listed_path_is_used_and_whole_says_it_may_be_cut(home):
+def test_with_no_record_the_listed_path_is_used_and_certain_says_it_may_be_cut(home):
     """Most commands go on with the best known path; one that would do harm with a wrong one
-    (the files copied in) asks whole() and stops."""
+    (the files copied in) asks certain() and stops."""
     (home / "proj copy").mkdir()
     ws = str(home / "proj")
-    assert workspaces.folder("box", listing(ws)) == ws and workspaces.whole("box", ws) == ""
+    assert workspaces.folder("box", listing(ws)) == ws and not workspaces.certain("box", ws)
     record(ws)
-    assert workspaces.whole("box", ws) == ws
+    assert workspaces.certain("box", ws) and workspaces.certain("other", str(home / "proj copy"))
 
 
 def test_og_policy_sets_the_rules_of_the_whole_folder(home):
