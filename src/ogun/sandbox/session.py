@@ -3,6 +3,7 @@
 it. `og attach <name>` runs here, and the bare `og` (bare.py) calls the same
 steps through session()."""
 
+import shlex
 from pathlib import Path
 
 from ogun import mcp
@@ -32,14 +33,17 @@ def provision_command() -> str:
     return f"{Path.home()}/{cmd[2:]}" if cmd.startswith("~/") else cmd
 
 
-def provision(sb: str):
+def provision(sb: str, at: str = ""):
     """The provision command run inside the sandbox, at create and on every attach
-    (it must be safe to run again); None when none is set, said once. Callers
+    (it must be safe to run again), in the checkout: at, where the repo is cloned inside, as sbx
+    would start it in the empty folder; None when none is set, said once. Callers
     decide whether a failure is fatal."""
     cmd = provision_command()
     if not cmd:
         config.once("provision", "no provision command (provision): nothing of yours run inside")
         return None
+    if at:
+        cmd = f"cd -- {shlex.quote(at)} 2>/dev/null; {cmd}"
     return sbx.run("exec", sb, "bash", "-lc", cmd, wait="provisioning")
 
 
@@ -134,7 +138,7 @@ def upkeep(sb: str, ws: str, at: str, existed: bool) -> None:
     scan.scan(quiet=True)
     guide.write(sb)
     _, sent = homefiles.send(sb, ws)
-    p = provision(sb)
+    p = provision(sb, at if at != ws else "")
     if p is not None and p.returncode:
         log.warn(f"  {log.WARNING} the provision command failed (provision), so the sandbox may be missing what it sets up; "
                  "to set it up again, run:", fix=log.cmd(f"og {sb} --sync"))
@@ -175,7 +179,11 @@ def guard(cmd: str) -> bool:
 def start(sb: str, ws: str, at: str, cmd: str) -> int:
     """The session, in the checkout: clappa where OpenAPPA protects the sandbox
     (checked first, or no session), plain claude everywhere else. Its exit
-    status, or 1 when it didn't start."""
+    status, or 1 when it didn't start: with no checkout known, it would be in og's empty folder."""
+    if not at:
+        log.err(f"{who(cmd)}: can't tell where the repo is inside '{sb}' (its record is gone, or sbx ls didn't answer), so no "
+                "session was started; to look inside:", fix=log.cmd(f"og sh {sb}"))
+        return 1
     if sb in sandboxes.protected():
         if not appa.ensure(sb, ws, at, cmd):
             return 1

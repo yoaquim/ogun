@@ -240,8 +240,8 @@ def test_sync_sets_the_remotes_where_the_checkout_is_inside(attach, monkeypatch)
     run, _, _, home = attach
     got = []
     monkeypatch.setattr(session, "https_remotes", lambda sb, d: got.append(d) or True)
-    monkeypatch.setattr(base, "setup", lambda sb, ws: got.append(ws) or True)
-    assert run(sync=True, at="/in/app") and got == [str(home / "Projects/personal/app"), "/in/app"]
+    monkeypatch.setattr(base, "setup", lambda sb, ws, at: got.append((ws, at)) or True)
+    assert run(sync=True, at="/in/app") and got == [(str(home / "Projects/personal/app"), "/in/app"), "/in/app"]
 
 
 def test_appa_asked_of_a_sandbox_made_without_it_is_refused(attach, capfd):

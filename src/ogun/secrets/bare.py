@@ -171,7 +171,7 @@ def attach_existing(name: str, d: str, ws: str, at: str, explicit_name: bool, o:
     elif not github.token_refresh(name, o["sync"], ws):
         return False
     # attach may run from anywhere: its own workspace, not this folder
-    if o["sync"] and not (create.skills() and base.setup(name, ws) and session.https_remotes(name, at)):
+    if o["sync"] and not (create.skills() and base.setup(name, ws, at) and session.https_remotes(name, at)):
         return False
     # grants its create never applied (it stopped early), or declared since
     grants.catch_up(name, ws)

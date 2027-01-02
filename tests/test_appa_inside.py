@@ -473,6 +473,13 @@ def test_an_install_that_fails_says_openappas_own_reason(box, says, shown):
     assert f"activate: appa plugin install claude-code failed: {shown}" in p.stderr
 
 
+def test_activation_runs_the_provision_command_in_the_checkout(box):
+    b = box()
+    (b.h / ".claude").mkdir()
+    assert b.activate(OG_PROVISION_CMD='pwd > "$HOME/where"').returncode == 0
+    assert (b.h / "where").read_text().strip() == str(b.ws)
+
+
 def test_an_install_that_adds_no_hooks_fails_activation(box):
     b = box()
     (b.h / ".claude").mkdir()

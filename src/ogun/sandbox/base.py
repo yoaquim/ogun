@@ -115,11 +115,12 @@ def _quoted(s: str) -> str:
 # ── setup: create, and attach --sync ──
 
 
-def setup(sb: str, ws: str = "") -> bool:
+def setup(sb: str, ws: str = "", at: str = "") -> bool:
     """A sandbox's setup, in order: the ssh-agent probe (an existing sandbox is
     probed too: it may predate the restart), apt tools (best effort), the
     latest Claude Code, og's guide for the agent (best effort), your files
-    (homefiles; ws's repo's own among them; must succeed), the provision command (must succeed when set), ssh keys from the mounted folder (checked again every time: the folder is
+    (homefiles; ws's repo's own among them; must succeed), the provision command (must succeed when set; in
+    the checkout, at, when that isn't ws), ssh keys from the mounted folder (checked again every time: the folder is
     live), the docker relay, the exchange's shared root. False: stop, nothing
     after it runs."""
     from ogun.exchange import folders
@@ -135,7 +136,7 @@ def setup(sb: str, ws: str = "") -> bool:
     if not homefiles.copy(sb, ws, say=True):   # the provision command may use them
         return False
     log.step("provision")
-    p = session.provision(sb)
+    p = session.provision(sb, at if at != ws else "")
     if p is not None and p.returncode:
         log.warn(f"  {log.WARNING} the provision command failed (provision)")
         sbx.said(p)

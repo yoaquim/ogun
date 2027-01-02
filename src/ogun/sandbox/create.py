@@ -317,7 +317,7 @@ def finish(name: str, org: str, item: str, d: str, rel: list[str], given: list, 
         if not (github.set_token(name, org, item) and clone.clone(name, src)):
             fail_removed(name)
             return False
-    if not base.setup(name, d):
+    if not base.setup(name, d, at):
         if appa_on:   # its record doesn't name OpenAPPA yet: kept, its next attach would start plain claude
             log.err(f"og: '{name}' was to have OpenAPPA, and its setup failed before that (above) — removing it")
             fail_removed(name)

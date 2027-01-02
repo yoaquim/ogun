@@ -22,7 +22,7 @@ fail() { echo "activate: $*" >&2; exit 1; }
 
 mkdir -p "$(dirname "$marker")"; printf '%s\n' "$v" > "$marker"
 if [[ -n "$prov" ]]; then
-    bash -lc "$prov" >/dev/null || fail "the provision command failed"
+    (cd "$ws" 2>/dev/null; bash -lc "$prov" >/dev/null) || fail "the provision command failed"
 fi
 # whatever the provisioning left (none, or one that sets up no claude config): the folder
 # its skill goes in, and a settings file for its hooks; a link there is refused below
