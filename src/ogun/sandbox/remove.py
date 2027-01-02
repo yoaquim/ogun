@@ -71,13 +71,11 @@ def rm_clean(name: str, known_gone: bool = False) -> bool:
     return b != "failed"
 
 
-def unsafe(name: str, mode: str = "", timeout: float | None = None, listing: str | None = None) -> subprocess.CompletedProcess:
+def unsafe(name: str, listing: str, mode: str = "", timeout: float | None = None) -> subprocess.CompletedProcess:
     """The check for unsaved work (unsafe-probe.sh), run inside the sandbox: its
     lines are the reasons to keep it, none when nothing would be lost. It is told the
     sandbox's own workspace, from sbx's listing: og may have mounted it from outside
     the places the check looks by default, and work there must never be missed."""
-    if listing is None:
-        listing = sbx.ls() or ""
     ws = sbx.workspace(name, listing)
     return sbx.run("exec", name, "bash", "-lc", PROBE.read_text(), "_", *(["--root", ws] if ws else []),
                    *([mode] if mode else []), timeout=timeout, cap=65536, wait=f"checking {name} for unsaved work")
@@ -86,7 +84,10 @@ def unsafe(name: str, mode: str = "", timeout: float | None = None, listing: str
 def unsafe_reasons(name: str) -> list[str]:
     """Why not to remove it, a line each; none when nothing would be lost. A check
     that didn't run is a reason too: unknown work is never read as none."""
-    p = unsafe(name, timeout=probe_timeout(stopped=True))
+    listing = sbx.ls()
+    if listing is None:
+        return [f"sbx ls didn't answer, so where {name}'s workspace is isn't known"]
+    p = unsafe(name, listing, timeout=probe_timeout(stopped=True))
     if p.returncode == 124:   # what sbx.run gives a call past its time limit
         return [f"{name} didn't answer the check for unsaved work in time"]
     if p.returncode != 0:
@@ -130,7 +131,7 @@ def rm_if_clean(name: str) -> int:
     stopped = any(s["sandbox"] == name and s["status"].lower() == "stopped" for s in sandboxes.as_json(listing))
     mode = "--stopped" if stopped else "--idle-ok"
     secs = probe_timeout(stopped)
-    p = unsafe(name, mode, timeout=secs, listing=listing)
+    p = unsafe(name, listing, mode, timeout=secs)
     if p.returncode != 0:
         print(f"kept: it did not answer the check for unsaved work (exit {p.returncode})")
         return 3

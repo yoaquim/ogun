@@ -280,6 +280,19 @@ def test_attachs_rm_removes_a_clean_one_without_asking_and_keeps_one_in_use(busy
     assert len(rms(s)) == n
 
 
+def test_an_sbx_that_cant_list_keeps_it_from_a_plain_rm_and_attachs_its_workspace_unknown(og, busy, monkeypatch):
+    e, set_ = busy
+    s = set_()
+    s.clear()
+    s.answer(["ls"], code=1)
+    box("run1")
+    monkeypatch.setattr(sys, "stdin", Terminal("y\n"))
+    code, out, err = og("rm", "run1")
+    assert code == 1 and "sbx ls didn't answer" in out + err
+    session.remove_after("run1")
+    assert rms(s) == [] and boxed(e, "run1")
+
+
 def test_attachs_rm_gets_a_reason_to_keep_it_from_the_same_failed_check(sb):
     _, set_ = sb
     set_(code=1)
@@ -456,9 +469,9 @@ def probe(tmp_path, stand_in, real_git, monkeypatch):
     git("worktree", "add", "-q", "-b", "r1", str(wt))
     git("push", "-q", "origin", "r1")
 
-    def run(*mode, jobs=(), tty="", alive=None, daemon=None, sessions=None):
+    def run(*mode, jobs=(), tty="", alive=None, daemon=None, sessions=None, full_disk=False):
         """alive: whether the jobs' processes still run, as Claude records them in
-        sessions/; None for a Claude that keeps no such record."""
+        sessions/; None for a Claude that keeps no such record. full_disk: no file can be written."""
         if h.exists():
             shutil.rmtree(h)
         for i, state in enumerate(jobs, 1):
@@ -474,7 +487,8 @@ def probe(tmp_path, stand_in, real_git, monkeypatch):
         if sessions:
             shutil.copytree(sessions, h / ".claude/sessions")
         env = {**os.environ, "HOME": str(h), "OG_PROBE_ROOTS": str(roots), "PS_TTY": tty}
-        return subprocess.run(["bash", "-c", PROBE.read_text(), "_", *mode], capture_output=True, text=True, env=env).stdout.strip()
+        full = ["bash", "-c", "trap '' XFSZ; ulimit -f 0; exec \"$@\"", "_"] if full_disk else []
+        return subprocess.run([*full, "bash", "-c", PROBE.read_text(), "_", *mode], capture_output=True, text=True, env=env).stdout.strip()
 
     return run, r, wt, git
 
@@ -572,6 +586,20 @@ def test_processes_that_cant_be_listed_keep_it_an_open_terminal_is_unknown(probe
     run, *_ = probe
     stand_in("ps", ps)
     assert "couldn't be listed" in run(*mode)
+
+
+def test_an_open_terminal_is_found_with_no_disk_to_write_to(probe, stand_in):
+    """Bash keeps a long here-string in a file, which a full disk refuses."""
+    run, *_ = probe
+    stand_in("ps", PS.replace("exit 0", "echo '  300     1 ?        " + "x" * 90000 + "'; exit 0"))
+    assert "a terminal is open in it" in run(tty="pts/0", full_disk=True)
+
+
+@pytest.mark.parametrize("mode", [(), ("--idle-ok",), ("--stopped",)])
+def test_a_workspace_that_isnt_there_to_check_keeps_it(probe, tmp_path, mode):
+    """sbx's listing gives a path cut at a space, say: work in the real one would be missed."""
+    run, *_ = probe
+    assert f"its workspace {tmp_path}/My isn't there" in run("--root", str(tmp_path / "My"), *mode)
 
 
 def test_stopped_asks_only_git(probe):

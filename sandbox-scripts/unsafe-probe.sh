@@ -150,6 +150,11 @@ holders() {
       if (++n <= 3) s = s (n > 1 ? ", " : "") name }
     END { print s (n > 3 ? " and " n - 3 " more" : "") }'
 }
+# one that isn't there was listed wrong (sbx's table, read at its spaces, cuts a path that has
+# one): the real one wouldn't be looked in
+for r in ${extra[@]+"${extra[@]}"}; do
+  [ -d "$r" ] || echo "its workspace $r isn't there to check for unsaved work"
+done
 # a workspace under a usual root is found twice: once is the report
 find "${roots[@]}" -maxdepth 6 -name .git -type d 2>/dev/null | sort -u | while IFS= read -r g; do
   r=${g%/.git}
@@ -224,10 +229,10 @@ done; [ "$j" -gt 0 ] && echo "$j background Claude job(s) still running"
 # Processes that can't be listed leave it unknown, and unknown keeps the sandbox
 if ! procs=$(ps -eo pid=,ppid=,tty=,args= 2>/dev/null) || [ -z "$procs" ]; then
   echo "its processes couldn't be listed, so a terminal may be open in it"
-elif [ -n "$(awk "
+elif [ -n "$(printf "%s\n" "$procs" | awk "
     { pid[NR] = \$1; pp[NR] = \$2; tt[NR] = \$3; if (\$5 == \"bg-pty-host\") host[\$1] = 1 }
     END { for (i = 1; i <= NR; i++) if (host[pp[i]]) bg[tt[i]] = 1
-          for (i = 1; i <= NR; i++) if (tt[i] != \"?\" && !bg[tt[i]]) { print tt[i]; exit } }" <<< "$procs")" ]; then
+          for (i = 1; i <= NR; i++) if (tt[i] != \"?\" && !bg[tt[i]]) { print tt[i]; exit } }")" ]; then
   echo "a terminal is open in it (attach, ogun sh or ssh)"
 fi
 true
