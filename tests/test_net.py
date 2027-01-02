@@ -541,6 +541,14 @@ def test_a_reading_only_grant_on_a_host_the_kit_gives_is_set_and_says_it_has_no_
     assert "api.claude.com is one sbx itself gives box in full, so reading only has no effect" in capfd.readouterr().err
 
 
+def test_a_reading_only_grant_on_a_host_its_template_or_a_secret_needs_in_full_names_no_removal(web, capfd):
+    ok, calls = sync(web, [{"hosts": ["api.example.com"]}], rec=reg_rec(egress=["api.example.com"]),
+                     rules=erule("id3", "network", "-", "-", "api.example.com"))
+    assert ok and allowed(calls, "api.example.com", "--method", "GET,HEAD")
+    err = capfd.readouterr().err
+    assert "api.example.com: box's template or a secret needs it in full, so reading only has no effect" in err and "--rm" not in err
+
+
 def test_a_grant_dropped_on_a_host_the_kit_also_gives_takes_ogs_rule_never_the_kits(web):
     rules = BOX_KIT + "local  added  sandbox:box  -  p1  -  id1  http  GET,HEAD  /**  allow  -  api.claude.com\n"
     ok, calls = sync(web, [], rec=reg_rec(("api.claude.com", False)), rules=rules)

@@ -88,7 +88,7 @@ def egress_sync(sb: str, d: str, say: bool = True, cmd: str = "") -> bool:
             log.warn(f"  {log.WARNING} couldn't save {sb}'s record in {log.path(f.parent)}, so nothing new was allowed — try again:", err=True,
                      fix=log.cmd("og policy"))
             return False
-    refused = allow_new(sb, new, want, say)
+    refused = allow_new(sb, new, want, say, keep)
     good = good and not refused
     try:
         _record(sb, [*left, *refused], [want[h] for h in new if h not in refused])
@@ -136,9 +136,11 @@ def remove_gone(sb: str, cmd: str, gone: list[str], want: dict, keep: set[str]) 
     return left, good
 
 
-def allow_new(sb: str, new: list[str], want: dict, say: bool) -> list[str]:
+def allow_new(sb: str, new: list[str], want: dict, say: bool, keep: frozenset[str] | set[str] = frozenset()) -> list[str]:
     """Each new host allowed for this sandbox, reading only unless its grant writes;
-    the ones sbx refused (each said with its og allow)."""
+    the ones sbx refused (each said with its og allow). A reading-only one the sandbox
+    already has in full is said to have no effect: with its removal line, but never for one
+    in keep (its template or a secret grant needs the whole host)."""
     refused = []
     for h in new:
         g = want[h]
@@ -153,6 +155,9 @@ def allow_new(sb: str, new: list[str], want: dict, say: bool) -> list[str]:
             log.note(what)
         log.record(what)
     reading = [h for h in new if h not in refused and not want[h]["write"]]
+    for h in (h for h in reading if h in keep):
+        log.warn(f"  {log.WARNING} {h}: {sb}'s template or a secret needs it in full, so reading only has no effect", err=True)
+    reading = [h for h in reading if h not in keep]
     if reading:
         ruletable.rule_notes("full", sb, reading)
     return refused
