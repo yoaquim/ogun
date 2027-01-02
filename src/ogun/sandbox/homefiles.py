@@ -179,7 +179,7 @@ def over_ssh(sent: Iterable[str]) -> bool:
     return any(x == GIT_CONFIG or x.startswith(SSH) for x in sent)
 
 
-def _workspace(ws: str, sb: str) -> str:
+def workspace(ws: str, sb: str) -> str:
     """ws whole, "" when og can't tell: sbx.workspace cuts a path short at a space, which the
     record of sandbox sb settles. With no record, a folder ws could be cut from leaves it open."""
     if not sb:
@@ -211,7 +211,7 @@ def plan(ws: str, sb: str = "") -> dict[str, File]:
         raise Refused(f"{_name(f)} is a link to nothing, or to somewhere og may not look")
     if not f.is_dir():
         raise Refused(f"{_name(f)} isn't a folder")
-    ws = _workspace(ws, sb)
+    ws = workspace(ws, sb)
     if not os.path.isdir(ws):   # all/ alone would put everyone's file over the repo's own
         raise Refused("og can't tell which repo this sandbox is for, so not which files it gets")
     root = os.path.realpath(f)

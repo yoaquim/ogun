@@ -103,8 +103,7 @@ after say the same thing. Use `log.waiting()`.
   something wrong, changes nothing.
 
 - **sbx's own words stay out.** og says what happened in its own lines; what sbx printed
-  shows only when sbx failed, as notes under og's error (`og rm --force`), or
-  when sbx asks a question og can't (its y/N on a plain `og rm`). `-vv` shows the rest.
+  shows only when sbx failed, as notes under og's error (`og rm --force`). `-vv` shows the rest.
 - **A line a program reads** (`kept: <why>` from `og rm --if-clean`) is a contract like JSON: one plain line on stdout, never colored, its words fixed.
 
 ## Terminal and plain

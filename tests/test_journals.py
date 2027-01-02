@@ -264,7 +264,7 @@ def test_og_rm_keeps_the_entries(og, ex, capfd):
     from ogun.sandbox import remove
     folders.dirs("cub")
     put(ex, "cub", ("2026-12-01T10:00:00Z", "still here"))
-    assert remove.rm_clean("cub", force=True)
+    assert remove.rm_clean("cub")
     capfd.readouterr()
     assert texts(og) == ["still here"]
 
@@ -274,8 +274,8 @@ def test_og_rm_names_the_journal_among_what_stayed_only_when_there_is_one(ex, ca
     for n in ("cub", "fern"):
         folders.dirs(n)
     put(ex, "cub", ("2026-12-01T10:00:00Z", "x"))
-    remove.rm_clean("cub", force=True)
-    remove.rm_clean("fern", force=True)
+    remove.rm_clean("cub")
+    remove.rm_clean("fern")
     out = capfd.readouterr().out
     assert "✓ removed cub  shared/cub and its journal kept" in out and "✓ removed fern  shared/fern kept" in out
     assert not (ex / "journals/fern").exists()

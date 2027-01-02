@@ -5,9 +5,8 @@
 # loses nothing: commits no remote has, on a branch or in a pull request,
 # uncommitted/untracked changes (ignoring sbx's and og's own files) in any checkout or
 # any worktree of one, or background Claude jobs (any `claude --bg` session) mid-turn or
-# waiting on a person, while their process runs.
-# --idle-ok (`og rm --if-clean`): such a job counts with its process gone too, and so
-# does an open terminal (attach, sh, ssh). --stopped: the sandbox was
+# waiting on a person, while their process runs, or an open terminal (attach, sh, ssh).
+# --idle-ok (`og rm --if-clean`): such a job counts with its process gone too. --stopped: the sandbox was
 # stopped before this check booted it, so nothing ran in it — only the git half is
 # asked (a job stopped mid-turn leaves its `working` state behind for good).
 # --root <dir> (any number, before the mode): another place to look, the sandbox's
@@ -151,6 +150,13 @@ holders() {
       if (++n <= 3) s = s (n > 1 ? ", " : "") name }
     END { print s (n > 3 ? " and " n - 3 " more" : "") }'
 }
+# a path from sbx's table, read at its spaces, is cut at the first one: the real workspace may
+# be any folder here that goes on from it, also when a folder is at the cut path too
+for r in ${extra[@]+"${extra[@]}"}; do
+  there=""; [ -d "$r" ] && there=1
+  for w in "$r "*; do [ -d "$w" ] && { roots+=("$w"); there=1; }; done
+  [ -n "$there" ] || echo "its workspace $r isn't there to check for unsaved work"
+done
 # a workspace under a usual root is found twice: once is the report
 find "${roots[@]}" -maxdepth 6 -name .git -type d 2>/dev/null | sort -u | while IFS= read -r g; do
   r=${g%/.git}
@@ -222,7 +228,10 @@ done; [ "$j" -gt 0 ] && echo "$j background Claude job(s) still running"
 # not one of Claude's own: `claude --bg` runs every session, and the
 # daemon its spare, on a pty under a `claude bg-pty-host`, and whatever
 # the session runs inherits that tty. A tty one of those holds is no one.
-if [ "$mode" = --idle-ok ] && [ -n "$(ps -eo pid=,ppid=,tty=,args= 2>/dev/null | awk "
+# Processes that can't be listed leave it unknown, and unknown keeps the sandbox
+if ! procs=$(ps -eo pid=,ppid=,tty=,args= 2>/dev/null) || [ -z "$procs" ]; then
+  echo "its processes couldn't be listed, so a terminal may be open in it"
+elif [ -n "$(printf "%s\n" "$procs" | awk "
     { pid[NR] = \$1; pp[NR] = \$2; tt[NR] = \$3; if (\$5 == \"bg-pty-host\") host[\$1] = 1 }
     END { for (i = 1; i <= NR; i++) if (host[pp[i]]) bg[tt[i]] = 1
           for (i = 1; i <= NR; i++) if (tt[i] != \"?\" && !bg[tt[i]]) { print tt[i]; exit } }")" ]; then

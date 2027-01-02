@@ -433,7 +433,7 @@ def test_og_rm_removes_the_record_with_the_sandbox_and_only_its_own(recipes, stu
     from ogun.sandbox import remove
     assert made(recipes, stub, "work", name="rec-desk", images=("ogun-work",))[0]
     assert made(recipes, stub, "home", "initech/printer", name="rec-tile")[0]
-    assert remove.rm_clean("rec-desk", True)
+    assert remove.rm_clean("rec-desk")
     assert rec("rec-desk") is None and rec("rec-tile") is not None
 
 

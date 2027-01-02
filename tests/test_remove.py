@@ -4,18 +4,20 @@ be lost: unsaved work, or a sandbox that doesn't answer the check, keeps it
 cleaned. og's record of changes (og log), and the check that runs inside
 the sandbox (unsafe-probe.sh), run here against real git."""
 
+import io
 import json
 import os
 import re
 import shutil
 import socket
 import subprocess
+import sys
 
 import pytest
 
 from ogun.core import paths, records
 from ogun.exchange import folders
-from ogun.sandbox import remove
+from ogun.sandbox import remove, session
 
 PROBE = remove.PROBE
 
@@ -110,7 +112,7 @@ def test_a_record_that_cant_be_deleted_is_said_with_the_command(home, sb, capfd,
     def locked(_):
         raise PermissionError(13, "Permission denied")
     monkeypatch.setattr(records, "remove", locked)
-    assert remove.rm_clean("run1", force=True)
+    assert remove.rm_clean("run1")
     err = capfd.readouterr().err
     assert "couldn't delete run1's record" in err and "rm -f ~/.local/state/ogun/sandboxes/run1.json" in err
 
@@ -152,6 +154,50 @@ def test_a_plain_rm_tells_the_check_the_workspace_too(sb):
     s = set_()
     remove.unsafe_reasons("run1")
     assert [c[-2:] for c in s.calls if c[:1] == ["exec"]] == [["--root", "/w"]]
+
+
+def told(s) -> list[str]:
+    """The workspace each check was given."""
+    return [c[c.index("--root") + 1] for c in s.calls if c[:1] == ["exec"]]
+
+
+def placed(s, where: str) -> None:
+    """run1 listed with where as its workspace, and its check finding nothing."""
+    s.clear()
+    s.answer(["ls"], stdout=f"NAME     STATUS   WORKSPACE\nrun1     running  {where}\n")
+    s.answer(["exec"])
+    s.answer(["rm", "run1"], has="--force")
+
+
+def test_the_check_gets_the_whole_path_of_a_workspace_with_a_space(og, sb):
+    """sbx's table, read at its spaces, cuts it; og's record of the sandbox has it whole."""
+    _, set_ = sb
+    s = set_()
+    placed(s, "/x/My Project")
+    records.create("run1", {"workspace": "/x/My Project"})
+    assert remove.unsafe_reasons("run1") == []
+    assert og("rm", "run1", "--if-clean")[0] == 0
+    assert told(s) == ["/x/My Project"] * 2 and rms(s) == [["rm", "run1", "--force"]]
+
+
+def test_one_with_no_record_has_the_listed_path_checked_for_inside(sb, tmp_path):
+    """A folder beside it that the path could be cut from leaves it open which is meant. The
+    check settles that, by what is in the sandbox."""
+    _, set_ = sb
+    s = set_()
+    (tmp_path / "proj copy").mkdir()
+    placed(s, str(tmp_path / "proj"))
+    assert remove.unsafe_reasons("run1") == [] and told(s) == [str(tmp_path / "proj")]
+
+
+def test_one_listed_with_no_workspace_is_kept(og, sb):
+    _, set_ = sb
+    s = set_()
+    placed(s, "-")
+    why = "sbx ls gives no workspace for run1"
+    assert why in remove.unsafe_reasons("run1")[0]
+    code, out, err = og("rm", "run1", "--if-clean")
+    assert code == 3 and (out + err).startswith("kept: " + why) and rms(s) == []
 
 
 def test_an_sbx_that_cant_list_keeps_it_gone_is_proven_never_assumed(og, sb):
@@ -203,6 +249,94 @@ def test_a_plain_rm_whose_check_didnt_run_refuses_too_unknown_work_is_never_none
     assert rms(s) == [] and boxed(e, "run1")
 
 
+class Terminal(io.StringIO):
+    def isatty(self):
+        return True
+
+
+@pytest.fixture
+def busy(sb):
+    """sbx as it is on a Mac: a plain rm refuses a running sandbox, and the check has
+    booted a stopped one by then. Given reasons, the check finds them from its second run on."""
+    def set_(later=""):
+        s = sb[1]()
+        s.clear()
+        s.answer(["ls"], stdout="NAME     STATUS   WORKSPACE\nrun1     running  /w\nstop1    stopped  /w\n")
+        if later:
+            s.answer(["exec"], once=True)
+            s.answer(["exec"], stdout=later + "\n")
+        s.answer(["rm"], has="--force")
+        s.answer(["rm"], stderr="error: sandbox is running; stop it or re-run with --force\n", code=1)
+        return s
+    return sb[0], set_
+
+
+@pytest.mark.parametrize("name", ["run1", "stop1"])
+def test_a_clean_one_goes_after_a_yes_running_or_stopped(og, busy, monkeypatch, name):
+    e, set_ = busy
+    s = set_()
+    box(name)
+    monkeypatch.setattr(sys, "stdin", Terminal("y\n"))
+    code, out, err = og("rm", name)
+    assert code == 0 and f"removed {name}" in out + err and not boxed(e, name)
+    assert rms(s) == [["rm", name, "--force"]]
+
+
+@pytest.mark.parametrize("answer", ["n\n", "\n", ""])
+def test_anything_but_a_yes_keeps_it(og, busy, monkeypatch, answer):
+    e, set_ = busy
+    s = set_()
+    box("run1")
+    monkeypatch.setattr(sys, "stdin", Terminal(answer))
+    code, out, err = og("rm", "run1")
+    assert code == 1 and "nothing removed" in out + err and rms(s) == [] and boxed(e, "run1")
+
+
+def test_with_no_terminal_to_ask_at_nothing_goes_and_if_clean_is_named(og, busy):
+    e, set_ = busy
+    s = set_()
+    box("run1")
+    code, _, err = og("rm", "run1", stdin="y\n")
+    assert code == 1 and re.search(r"no terminal to ask at.*og rm run1 --if-clean", err, re.S)
+    assert rms(s) == [] and boxed(e, "run1")
+
+
+@pytest.mark.parametrize("why", ["a terminal is open in it (attach, ogun sh or ssh)", "/w: 1 unpushed commit(s)"])
+def test_what_turned_up_while_the_question_waited_keeps_it(og, busy, monkeypatch, why):
+    e, set_ = busy
+    s = set_(later=why)
+    box("run1")
+    monkeypatch.setattr(sys, "stdin", Terminal("y\n"))
+    code, out, err = og("rm", "run1")
+    assert code == 1 and why in out + err and rms(s) == [] and boxed(e, "run1")
+
+
+def test_attachs_rm_removes_a_clean_one_without_asking_and_keeps_one_in_use(busy):
+    e, set_ = busy
+    s = set_()
+    box("run1")
+    session.remove_after("run1")
+    assert rms(s) == [["rm", "run1", "--force"]] and not boxed(e, "run1")
+    s = set_(later="a terminal is open in it (attach, ogun sh or ssh)")
+    remove.unsafe_reasons("run1")
+    n = len(rms(s))
+    session.remove_after("run1")
+    assert len(rms(s)) == n
+
+
+def test_an_sbx_that_cant_list_keeps_it_from_a_plain_rm_and_attachs_its_workspace_unknown(og, busy, monkeypatch):
+    e, set_ = busy
+    s = set_()
+    s.clear()
+    s.answer(["ls"], code=1)
+    box("run1")
+    monkeypatch.setattr(sys, "stdin", Terminal("y\n"))
+    code, out, err = og("rm", "run1")
+    assert code == 1 and "sbx ls didn't answer" in out + err
+    session.remove_after("run1")
+    assert rms(s) == [] and boxed(e, "run1")
+
+
 def test_attachs_rm_gets_a_reason_to_keep_it_from_the_same_failed_check(sb):
     _, set_ = sb
     set_(code=1)
@@ -243,7 +377,7 @@ def test_if_clean_and_a_forced_removal_still_succeed_there_but_claim_and_record_
     code, out, err = og("rm", "nosuch1", "--if-clean")
     assert code == 0 and "nothing to remove" in out + err and "removed" not in out + err
     capfd.readouterr()
-    assert remove.rm_clean("nosuch1", force=True) and "removed" not in "".join(capfd.readouterr())
+    assert remove.rm_clean("nosuch1") and "removed" not in "".join(capfd.readouterr())
     f = paths.state_dir() / "og.log"
     assert not f.exists() or f.read_text() == ""
 
@@ -379,9 +513,9 @@ def probe(tmp_path, stand_in, real_git, monkeypatch):
     git("worktree", "add", "-q", "-b", "r1", str(wt))
     git("push", "-q", "origin", "r1")
 
-    def run(*mode, jobs=(), tty="", alive=None, daemon=None, sessions=None):
+    def run(*mode, jobs=(), tty="", alive=None, daemon=None, sessions=None, full_disk=False):
         """alive: whether the jobs' processes still run, as Claude records them in
-        sessions/; None for a Claude that keeps no such record."""
+        sessions/; None for a Claude that keeps no such record. full_disk: no file can be written."""
         if h.exists():
             shutil.rmtree(h)
         for i, state in enumerate(jobs, 1):
@@ -397,7 +531,8 @@ def probe(tmp_path, stand_in, real_git, monkeypatch):
         if sessions:
             shutil.copytree(sessions, h / ".claude/sessions")
         env = {**os.environ, "HOME": str(h), "OG_PROBE_ROOTS": str(roots), "PS_TTY": tty}
-        return subprocess.run(["bash", "-c", PROBE.read_text(), "_", *mode], capture_output=True, text=True, env=env).stdout.strip()
+        full = ["bash", "-c", "trap '' XFSZ; ulimit -f 0; exec \"$@\"", "_"] if full_disk else []
+        return subprocess.run([*full, "bash", "-c", PROBE.read_text(), "_", *mode], capture_output=True, text=True, env=env).stdout.strip()
 
     return run, r, wt, git
 
@@ -481,6 +616,50 @@ def test_idle_ok_counts_sessions_at_work_or_a_person_never_an_idle_one(probe, jo
     run, *_ = probe
     out = run("--idle-ok", jobs=jobs, tty=tty)
     assert out.startswith(want) if want else out == ""
+
+
+def test_a_plain_rm_counts_an_open_terminal_too_never_claudes_own(probe):
+    run, *_ = probe
+    assert run() == ""
+    assert run(tty="pts/0").startswith("a terminal is open in it")
+
+
+@pytest.mark.parametrize("mode", [(), ("--idle-ok",)])
+@pytest.mark.parametrize("ps", ["exit 127", "exit 0", 'echo "  200     0 ?    claude"; exit 1'])
+def test_processes_that_cant_be_listed_keep_it_an_open_terminal_is_unknown(probe, stand_in, mode, ps):
+    run, *_ = probe
+    stand_in("ps", ps)
+    assert "couldn't be listed" in run(*mode)
+
+
+def test_an_open_terminal_is_found_with_no_disk_to_write_to(probe, stand_in):
+    """Bash keeps a long here-string in a file, which a full disk refuses."""
+    run, *_ = probe
+    stand_in("ps", PS.replace("exit 0", "echo '  300     1 ?        " + "x" * 90000 + "'; exit 0"))
+    assert "a terminal is open in it" in run(tty="pts/0", full_disk=True)
+
+
+@pytest.mark.parametrize("mode", [(), ("--idle-ok",), ("--stopped",)])
+def test_a_workspace_that_isnt_there_to_check_keeps_it(probe, tmp_path, mode):
+    """Listed wrong, say: work in the real one would be missed."""
+    run, *_ = probe
+    assert f"its workspace {tmp_path}/My isn't there" in run("--root", str(tmp_path / "My"), *mode)
+
+
+@pytest.mark.parametrize("mode", [(), ("--idle-ok",), ("--stopped",)])
+@pytest.mark.parametrize("beside", [True, False])
+def test_a_path_cut_at_a_space_has_each_folder_it_could_be_looked_in(probe, tmp_path, mode, beside):
+    """A sandbox og has no record of: only the cut path is known, and a folder there may be
+    another one. A clean workspace is no reason to keep it, unsaved work in it is."""
+    run, *_ = probe
+    ws = tmp_path / "My Project"
+    subprocess.run(["git", "init", "-q", str(ws)], check=True)
+    if beside:
+        (tmp_path / "My").mkdir()
+    cut = ("--root", str(tmp_path / "My"), *mode)
+    assert str(tmp_path / "My") not in run(*cut)
+    (ws / "left").write_text("x\n")
+    assert f"{ws}: 1 uncommitted/untracked file(s)" in run(*cut)
 
 
 def test_stopped_asks_only_git(probe):

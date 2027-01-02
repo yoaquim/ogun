@@ -157,16 +157,16 @@ ogun rm <name> --force    # removes anyway
 ```
 
 `ogun rm` refuses while the sandbox has unpushed commits, uncommitted work (in the checkout
-or any worktree of it, the sandbox's own workspace searched wherever it was mounted from), or background Claude jobs
-mid-turn or waiting on you. It names the branches holding the commits. A commit counts as pushed when a remote
+or any worktree of it, the sandbox's own workspace searched wherever it was mounted from), background Claude jobs
+mid-turn or waiting on you, or an open terminal (`ogun attach`, `ogun sh`, ssh). It names the branches holding the commits. A commit counts as pushed when a remote
 branch has it or a pull request on GitHub does, so squash merging and deleting the branch leaves nothing to warn about; the
 check asks github.com for its pull requests, and when it can't, those commits count as unpushed. Other servers
 count for what was last fetched from or pushed to them, except one on the sandbox's `localhost` or own name, which
 saves nothing, like a folder in the sandbox: it goes away too. That
 check ignores Claude Code's worktrees folder (each worktree is checked on its own), og's own
-files and read-only mounts. Past it, sbx asks its own y/N, and refuses a sandbox that's
-in use, such as an open ssh or attached session. `--force` skips all of it, sbx's y/N and
-in-use check included. `--if-clean` removes only when nothing would be lost (no unpushed or uncommitted work,
+files and read-only mounts. Past it, `ogun rm` asks a y/N, checks once more after a
+yes, and removes the sandbox, running or not. With no terminal to ask at it removes nothing. `--force` skips
+the check and the question. `--if-clean` removes only when nothing would be lost (no unpushed or uncommitted work,
 no Claude session mid-turn or waiting on you, no open terminal), and otherwise keeps it and
 says why. Removing deletes the sandbox's record, and its folder in the exchange unless `out/` still holds
 files you haven't taken.
