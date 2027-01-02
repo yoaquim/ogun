@@ -128,7 +128,8 @@ def read(fakes, out: str, code: int = 0) -> list[dict] | None:
 def test_the_rules_are_read_from_sbxs_json_as_a_real_sbx_prints_it(fakes):
     rules = read(fakes, (FIXTURES / "policy-ls.json").read_text())
     assert fakes.sbx.calls == [["policy", "ls", "--json"]]
-    # a filesystem rule is no network rule; every other one is there, in sbx's order
+    # a filesystem rule is no network rule, and sbx's last one, the deny when no rule decides, is no block;
+    # every other one is there, in sbx's order
     assert [(r["id"][:8], r["scope"], r["via"], r["type"], r["decision"]) for r in rules] == [
         ("default-", "all", "default", "network", "allow"),
         ("b6996592", "all", "added", "network", "allow"),
@@ -136,13 +137,27 @@ def test_the_rules_are_read_from_sbxs_json_as_a_real_sbx_prints_it(fakes):
         ("2eeba0e3", "sandbox:cub", "provisioned", "network", "allow"),
         ("9d8a55d3", "sandbox:cub", "added", "http", "allow"),
         ("f9ae4f7f", "sandbox:fern", "approval", "http", "allow"),
-        ("default-", "all", "-", "network", "deny"),
     ]
-    by = {r["id"][:8]: r for r in rules[1:6]}
+    by = {r["id"][:8]: r for r in rules[1:]}
     assert (by["b6996592"]["method"], by["b6996592"]["path"], by["b6996592"]["res"]) == ("-", "-", ["deb.debian.org"])
     assert (by["7fd64adf"]["method"], by["7fd64adf"]["path"], by["7fd64adf"]["res"]) == ("GET,HEAD", "/**", ["registry.npmjs.org"])
     assert (by["9d8a55d3"]["method"], by["9d8a55d3"]["path"]) == ("POST", "/me/app.git/git-receive-pack")
     assert ruletable.push_of(by["9d8a55d3"]) == "me/app"
+
+
+def test_sbxs_deny_when_no_rule_decides_is_no_block_a_deny_of_everything_you_set_is(fakes):
+    fallback = {"id": "default-deny-all", "applies_to": "all", "resource_type": "network", "decision": "deny", "resources": ["**"]}
+    yours = {**fallback, "id": "id7", "provenance": {"created_via": "added"}}
+    assert [r["id"] for r in read(fakes, json.dumps({"rules": [yours, fallback]}))] == ["id7"]
+
+
+def test_an_allow_on_a_real_sbxs_rules_names_no_block_and_og_net_lists_none(og, cub):
+    s = cub(rules=(FIXTURES / "policy-ls.json").read_text())
+    code, out, err = og("allow", "cub", "docs.example.com")
+    assert code == 0 and "blocked" not in out + err
+    code, out, err = og("net", "cub", "--sbx")
+    assert code == 0 and "blocked" not in out + err and "**" not in [x.split()[0] for x in out.splitlines() if x.split()]
+    assert not [c for c in s.calls if c[:2] == ["policy", "rm"]]
 
 
 def test_a_rule_of_several_hosts_is_one_rule_holding_them_all(fakes):
@@ -517,6 +532,32 @@ def rm_id(id_) -> list[str]:
     return ["policy", "rm", "network", "--id", id_, "--sandbox", "box", "--force"]
 
 
+BOX_KIT = f"{LS_HEAD}\nkit  provisioned  sandbox:box  -  p0  kit:box  id0  network  -  -  allow  tcp  api.claude.com:443\n"
+
+
+@pytest.mark.parametrize("host", ["api.claude.com", "*.claude.com"])
+def test_a_reading_only_grant_on_a_host_the_sandboxs_kit_gives_is_not_set_or_recorded_and_says_why(web, capfd, host):
+    ok, calls = sync(web, [{"hosts": [host, "docs.example.com"]}], rules=BOX_KIT)
+    assert not ok and not allowed(calls, host, "--method", "GET,HEAD")
+    assert allowed(calls, "docs.example.com", "--method", "GET,HEAD") and recorded(web, "docs.example.com", False)
+    assert not [e for e in egress_rec(web) if e["host"] == host]
+    err = capfd.readouterr().err
+    assert host in err and "reading only" in err and "docs.example.com" not in err
+
+
+def test_a_write_grant_on_a_kits_host_is_allowed_as_any_other(web):
+    ok, calls = sync(web, [{"hosts": ["api.claude.com"], "write": True}], rules=BOX_KIT, approved="personal/web\tapi.claude.com\n")
+    assert ok and allowed(calls, "api.claude.com")
+
+
+def test_reading_only_grants_wait_while_sbxs_rules_cant_be_read_a_write_grant_doesnt(web, capfd):
+    ok, calls = sync(web, [{"hosts": ["docs.example.com"]}, {"hosts": ["up.example.com"], "write": True}],
+                     rules=UNREAD, approved="personal/web\tup.example.com\n")
+    assert not ok and allowed(calls, "up.example.com") and not allowed(calls, "docs.example.com", "--method", "GET,HEAD")
+    assert not [e for e in egress_rec(web) if e["host"] == "docs.example.com"]
+    assert "couldn't read sbx's rules" in capfd.readouterr().err
+
+
 def test_a_grant_without_write_is_allowed_for_that_sandbox_reading_only_and_recorded(web):
     ok, calls = sync(web, [{"hosts": ["api.example.com"], "for": "the API"}])
     assert ok and allowed(calls, "api.example.com", "--method", "GET,HEAD") and recorded(web, "api.example.com", False)
@@ -843,8 +884,6 @@ def test_an_allow_with_rules_og_cant_place_is_set_and_says_other_rules_werent_ch
     code, out, err = og("allow", "cub", "api.example.com")
     assert code == 0 and ["policy", "allow", "network", "--sandbox", "cub", "api.example.com"] in acted(s)
     assert "couldn't read sbx's rules" in out + err and "api.example.com" in err and "also blocked" not in out + err
-    # said once, though reading only has two things to check
-    assert (lambda r: (r[1] + r[2]).count("couldn't read sbx's rules"))(og("allow", "cub", "docs.example.com", "--read-only")) == 1
 
 
 def test_one_for_that_sandbox_names_it_another_sandboxs_block_says_nothing(og, cub):
@@ -881,6 +920,20 @@ def test_read_only_on_a_host_sbx_gives_a_sandbox_with_its_kit_is_refused_and_not
     assert code == 1 and acted(s) == []
     assert "claude.com" in err and "reading only" in err and "docs.example.com" not in err
     assert "may reach" not in out + err
+
+
+@pytest.mark.parametrize(("who", "pattern"), [("cub", "*.anthropic.com"), ("cub", "claude.*"), ("--all", "fern-kit.*"), ("cub", "CLAUDE.com:443")])
+def test_read_only_on_a_pattern_covering_a_kits_host_is_refused_too(og, cub, who, pattern):
+    s = cub(rules=KIT)
+    code, _, err = og("net", who, pattern, "--read-only")
+    assert code == 1 and acted(s) == [] and pattern in err and "reading only" in err
+
+
+def test_read_only_with_rules_og_cant_read_allows_nothing_the_kits_hosts_unknown(og, cub):
+    s = cub(rules=UNREAD)
+    code, out, err = og("net", "cub", "docs.example.com", "--read-only")
+    assert code == 1 and acted(s) == [] and "may reach" not in out + err
+    assert (out + err).count("couldn't read sbx's rules") == 1 and "docs.example.com" in err
 
 
 def test_read_only_on_a_host_only_another_sandboxs_kit_gives_is_allowed(og, cub):

@@ -47,6 +47,7 @@ def allow_twice(*args: str) -> bool:
 # ── sbx's rules ──
 
 _DECISIONS = ("allow", "deny")
+_FALLBACK = "default-deny-all"
 
 
 def _strings(v: object) -> bool:
@@ -64,7 +65,8 @@ def _rule(raw: object) -> dict | bool | None:
             and isinstance(prov, dict) and isinstance(prov.get("created_via", "-"), str)
             and (scope == "all" or scope.startswith("sandbox:")) and decision in _DECISIONS):
         return False
-    if type_ not in ("network", "http"):
+    # sbx's own deny when no rule decides: any allow wins over it, so it is no block of yours
+    if type_ not in ("network", "http") or (id_ == _FALLBACK and "provenance" not in raw):
         return None
     method = path = "-"
     if type_ == "http":
@@ -149,14 +151,17 @@ def rule_notes(kind: str, sb: str, hosts: list[str]) -> bool:
     return True
 
 
-def given_in_full(sb: str, hosts: list[str]) -> list[str]:
+def given_in_full(sb: str, hosts: list[str]) -> list[str] | None:
     """Of hosts, those sbx itself gives the sandbox in full (every sandbox's, with
-    no sb): the rule provisioned with its kit, the agent's own hosts. None of them
-    when the rules couldn't be read: the caller's notes, after the allow, say so."""
-    rules = read_rules() or []
+    no sb): the rule provisioned with its kit, the agent's own hosts. A pattern
+    covering one counts, as does one a kit's pattern covers. None when the rules
+    couldn't be read: unknown, never none of them."""
+    rules = read_rules()
+    if rules is None:
+        return None
     theirs = [res for r in rules if r["via"] == "provisioned" and r["type"] == "network" and r["decision"] == "allow"
               and (not sb or r["scope"] == f"sandbox:{sb}") for res in r["res"]]
-    return [h for h in hosts if any(_covers(h, res) for res in theirs)]
+    return [h for h in hosts if any(_covers(h, res) or _covers(res.removesuffix(":443"), h) for res in theirs)]
 
 
 # ── og allow ──
