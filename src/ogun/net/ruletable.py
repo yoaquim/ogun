@@ -149,6 +149,16 @@ def rule_notes(kind: str, sb: str, hosts: list[str]) -> bool:
     return True
 
 
+def given_in_full(sb: str, hosts: list[str]) -> list[str]:
+    """Of hosts, those sbx itself gives the sandbox in full (every sandbox's, with
+    no sb): the rule provisioned with its kit, the agent's own hosts. None of them
+    when the rules couldn't be read: the caller's notes, after the allow, say so."""
+    rules = read_rules() or []
+    theirs = [res for r in rules if r["via"] == "provisioned" and r["type"] == "network" and r["decision"] == "allow"
+              and (not sb or r["scope"] == f"sandbox:{sb}") for res in r["res"]]
+    return [h for h in hosts if any(_covers(h, res) for res in theirs)]
+
+
 # ── og allow ──
 
 def covers_github(pattern: str) -> bool:

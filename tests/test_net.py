@@ -866,6 +866,37 @@ def test_read_only_over_a_whole_host_allow_for_that_sandbox_says_it_has_no_effec
     assert "og net cub cloud.example --rm, then og net cub cloud.example --read-only" in out
 
 
+KIT = f"""{H_}
+kit  provisioned  sandbox:cub  -  p0  kit:cub  id0  network  -  -  allow  tcp  api.anthropic.com:443
+                                                                            claude.com:443
+kit  provisioned  sandbox:fern  -  p9  kit:fern  id9  network  -  -  allow  tcp  fern-kit.example:443
+"""
+
+
+@pytest.mark.parametrize("who", ["cub", "--all"])
+def test_read_only_on_a_host_sbx_gives_a_sandbox_with_its_kit_is_refused_and_nothing_is_allowed(og, cub, who):
+    # an http rule on the host would refuse what the agent itself sends there
+    s = cub(rules=KIT)
+    code, out, err = og("net", who, "docs.example.com", "claude.com", "--read-only")
+    assert code == 1 and acted(s) == []
+    assert "claude.com" in err and "reading only" in err and "docs.example.com" not in err
+    assert "may reach" not in out + err
+
+
+def test_read_only_on_a_host_only_another_sandboxs_kit_gives_is_allowed(og, cub):
+    s = cub(rules=KIT)
+    code, _, err = og("net", "cub", "fern-kit.example", "--read-only")
+    assert code == 0 and ["policy", "allow", "network", "--sandbox", "cub", "fern-kit.example", "--method", "GET,HEAD"] in acted(s)
+    assert "kit" not in err
+
+
+def test_a_kits_host_is_still_allowed_in_full_or_blocked(og, cub):
+    s = cub(rules=KIT)
+    assert og("net", "cub", "claude.com")[0] == 0 and og("net", "cub", "claude.com", "--deny")[0] == 0
+    assert ["policy", "allow", "network", "--sandbox", "cub", "claude.com"] in acted(s)
+    assert ["policy", "deny", "network", "--sandbox", "cub", "claude.com"] in acted(s)
+
+
 def test_not_for_another_sandboxs_a_global_one_or_its_own_read_only_rule(og, cub):
     cub(rules=f"{H_}\nlocal  added  sandbox:fern  -  ff  -  id1  network  -  -  allow  tcp  cloud.example\n"
               "local  added  all  -  local-policy  -  id2  network  -  -  allow  tcp  cloud.example\n"
