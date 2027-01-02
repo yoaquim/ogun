@@ -48,8 +48,11 @@ in the sandbox. `og give` hands one over on purpose.
 - Commits on your Mac that no remote has won't be inside. `ogun` warns and goes on: push first
   to have them there.
 - GitHub is cloned over HTTPS with the sandbox's token. Any other server needs what the sandbox
-  has by then: a [secret grant](secrets.md), a git helper its [template](templates.md) sets or a
-  key in `~/.ssh/sandbox`, and its domain in the [repo's own egress](network.md#a-repos-own-egress).
+  has by then: a [secret grant](secrets.md) and a git helper its [template](templates.md) sets,
+  and its domain in the [repo's own egress](network.md#a-repos-own-egress). `ogun` sets ssh up for
+  GitHub only, so an ssh address on another server needs its template to handle that too.
+- Git LFS files come as pointers, since [the network rules](network.md) block their download.
+  Allow it for that sandbox, then run `git lfs pull` in it.
 - A clone that fails stops with git's reason, and the new sandbox is removed.
 - sbx still needs a folder as the workspace, so `ogun` makes an empty one per sandbox in its state
   folder (`~/.local/state/ogun/workspaces/`). That is the path `sbx ls` shows. It goes with the
